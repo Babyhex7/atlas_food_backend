@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"hash/fnv"
 	"io"
+	"mime/multipart"
 	"net/http"
 	"net/url"
 	"os"
@@ -17,11 +18,13 @@ import (
 
 // Client - client untuk berinteraksi dengan Google Gemini dan Imagen API
 type Client struct {
-	apiKey      string
-	hfAPIKey    string
-	model       string
-	imagenModel string
-	httpClient  *http.Client
+	apiKey       string
+	hfAPIKey     string
+	cfAccountID  string
+	cfAPIToken   string
+	model        string
+	imagenModel  string
+	httpClient   *http.Client
 }
 
 // FoodAIAnalysis - hasil estimasi gizi dan porsi dari Gemini
@@ -69,6 +72,8 @@ func NewClient(apiKey, model, imagenModel string) *Client {
 	return &Client{
 		apiKey:      apiKey,
 		hfAPIKey:    strings.TrimSpace(os.Getenv("HF_API_KEY")),
+		cfAccountID: strings.TrimSpace(os.Getenv("CLOUDFLARE_ACCOUNT_ID")),
+		cfAPIToken:  strings.TrimSpace(os.Getenv("CLOUDFLARE_API_TOKEN")),
 		model:       model,
 		imagenModel: imagenModel,
 		httpClient:  &http.Client{Timeout: 45 * time.Second},
@@ -82,59 +87,67 @@ func (c *Client) EstimateFoodNutritionAndPortions(ctx context.Context, foodName,
 		return c.fallbackEstimation(foodName, description), nil
 	}
 
-	systemPrompt := `Kamu adalah Ahli Gizi Senior spesialis database gizi Indonesia (TKPI / FCT Kemenkes) dan Food Photography Director.
-Tugasmu: Diberikan nama makanan Indonesia (dan deskripsi opsional), hasilkan analisis gizi per 100g dan 4 tingkatan porsi piring standar (Series A, B, C, D) dalam format JSON valid.
+	systemPrompt := `Kamu adalah Ahli Gizi Senior spesialis database gizi Indonesia (TKPI / FCT Kemenkes) dan Food Photography Director untuk Buku Foto Makanan (BRIN / Kemenkes RI).
+Tugasmu: Diberikan nama makanan Indonesia (dan deskripsi opsional), hasilkan analisis gizi per 100g, klasifikasi photo_type, dan 4 porsi standar (A, B, C, D) dalam format JSON valid.
 
-Aturan Porsi:
-- Porsi A: Kecil (mengisi ~25% piring 23cm)
-- Porsi B: Sedang / Standar (mengisi ~50% piring 23cm)
-- Porsi C: Besar (mengisi ~75% piring 23cm)
-- Porsi D: Sangat Besar / Jumbo (mengisi ~95% piring 23cm membukit)
+1. ATURAN TIPE FOTO (photo_type):
+- "series": makanan olahan campur, hidangan berkuah/bubur, butiran, atau makanan disajikan dengan sendok/centong (contoh: nasi goreng, bubur kacang hijau, capcay, seblak, soto).
+- "range": bahan tunggal alami atau lauk satuan utuh yang memiliki variasi ukuran fisik (contoh: ikan kembung/lele goreng, pisang, paha ayam, telur, tempe satuan).
+- "guide": makanan dengan variasi bentuk potongan geometris (dadu, iris, balok) atau ragam varian dalam 1 kategori (contoh: pepaya potong, aneka kerupuk, aneka kue/biskuit).
 
-Aturan Tipe Foto (photo_type):
-- "series": makanan olahan campur, hidangan berkuah, butiran, atau makanan yang disajikan dengan sendok/centong (contoh: nasi goreng, capcay, seblak, kolak, bubur, sup).
-- "range": bahan tunggal alami atau makanan satuan yang disajikan utuh dan memiliki variasi ukuran fisik kecil/sedang/besar (contoh: ikan kembung/lele ekoran, pisang, paha ayam, tempe/tahu satuan).
-- "guide": makanan yang memiliki beragam variasi bentuk potongan geometris (dadu, kipas, balok) atau aneka varian berbeda dalam 1 kategori (contoh: pepaya potong aneka bentuk, aneka kerupuk, aneka biskuit).
+2. ATURAN VISUAL_PROMPT (WAJIB IKUTI STANDAR STUDIO FOTO BUKU MAKANAN BRIN):
+- Setiap "visual_prompt" WAJIB ditulis dalam Bahasa Inggris yang sangat deskriptif secara visual (jelaskan warna bahan, tekstur permukaan, kuah/saus/bumbu, potongan). JANGAN hanya menulis nama masakan Indonesia tanpa deskripsi visual bahan!
+  Contoh buruk: "Indonesian Bubur Kacang Hijau".
+  Contoh benar: "warm Indonesian sweet mung bean porridge made of small olive-green mung beans simmered in thick dark-brown palm sugar broth topped with creamy white coconut milk swirl".
+- Komposisi Studio BRIN WAJIB seragam di ke-4 porsi:
+  * Background: "pure seamless stark white (#FFFFFF) studio photography background, even diffused overhead softbox lighting, minimal soft contact shadow".
+  * Kamera: "high-angle 50-degree overhead studio food photography".
+  * Alat Skala: "single stainless steel tablespoon placed vertically on the right side outside the plate facing upward, NO fork, NO other cutlery".
+  * Wadah: pilih "plain circular 23cm matte white ceramic dinner plate" (makanan padat/lauk/nasi), "plain white ceramic bowl on white plate" (berkuah/bubur), atau "plain clear glass tumbler" (minuman).
+- Adaptasi porsi A, B, C, D di visual_prompt sesuai photo_type:
+  * Jika "series": bedakan volume isi di piring/mangkuk — A (small ~25% area), B (medium ~50% area), C (large ~75% area), D (extra-large generous heaping ~90% area).
+  * Jika "range": bedakan ukuran fisik satuan makanan — A (one small-sized unit), B (one medium standard unit), C (one large unit), D (one extra-large jumbo unit or 2 units).
+  * Jika "guide": bedakan bentuk potongan/varian — A (small diced cubes), B (medium slices/wedges), C (thick chunks/pieces), D (assorted mixed cuts/large serving).
 
-Format Output WAJIB JSON persis seperti ini tanpa markdown tambahan:
+3. FORMAT OUTPUT WAJIB JSON VALID (tanpa markdown):
 {
-  "food_name": "Nama Baku",
+  "food_name": "Nama Baku Indonesia",
   "local_name": "Nama Daerah / Populer",
-  "description": "Deskripsi singkat komposisi bahan utama",
+  "description": "Deskripsi singkat komposisi bahan utama & cara pengolahan",
   "category_name": "Makanan Pokok / Lauk Hewani / Lauk Nabati / Sayuran / Buah / Snack / Minuman",
-  "photo_type": "series / range / guide",
-  "calories_per_100g": 180.5,
-  "protein_per_100g": 15.2,
-  "fat_per_100g": 8.4,
-  "carbs_per_100g": 12.1,
+  "photo_type": "series",
+  "calories_per_100g": 115.0,
+  "protein_per_100g": 4.2,
+  "fat_per_100g": 2.5,
+  "carbs_per_100g": 19.5,
   "portions": [
     {
       "code": "A",
       "label": "Kecil",
-      "weight_gram": 75.0,
-      "description": "Porsi kecil 1 potong kecil",
-      "visual_prompt": "Scientific nutritional food portion study photo, top-down 45-degree angle, placed on a plain circular 23cm white matte ceramic plate, centered on neutral light-slate background, soft diffused overhead lighting, standard stainless steel spoon and fork on sides for scale reference. A small portion of [food] filling 25% of plate area, crisp culinary texture, 8k resolution, realistic."
+      "weight_gram": 100.0,
+      "description": "Porsi kecil (~100g)",
+      "visual_prompt": "High-angle 50-degree overhead studio food photography on pure seamless stark white (#FFFFFF) background, even diffused softbox lighting, plain white ceramic bowl on a white plate, single stainless steel tablespoon placed vertically on the right side facing upward, NO fork. A small portion (~25% bowl capacity) of [descriptive English food appearance], crisp realistic culinary texture, photorealistic."
     },
     {
       "code": "B",
       "label": "Sedang",
-      "weight_gram": 140.0,
-      "description": "Porsi sedang standar 1 porsi saji",
-      "visual_prompt": "Scientific nutritional food portion study photo, top-down 45-degree angle, placed on a plain circular 23cm white matte ceramic plate, centered on neutral light-slate background, soft diffused overhead lighting, standard stainless steel spoon and fork on sides for scale reference. A medium portion of [food] filling 50% of plate area, crisp culinary texture, 8k resolution, realistic."
+      "weight_gram": 200.0,
+      "description": "Porsi sedang standar (~200g)",
+      "visual_prompt": "..."
     },
     {
       "code": "C",
       "label": "Besar",
-      "weight_gram": 220.0,
-      "description": "Porsi besar 1.5 porsi saji",
-      "visual_prompt": "Scientific nutritional food portion study photo, top-down 45-degree angle, placed on a plain circular 23cm white matte ceramic plate, centered on neutral light-slate background, soft diffused overhead lighting, standard stainless steel spoon and fork on sides for scale reference. A generous large portion of [food] filling 75% of plate area, crisp culinary texture, 8k resolution, realistic."
+      "weight_gram": 300.0,
+      "description": "Porsi besar (~300g)",
+      "visual_prompt": "..."
     },
     {
       "code": "D",
       "label": "Sangat Besar",
-      "weight_gram": 310.0,
-      "description": "Porsi jumbo ekstra mengenyangkan",
-      "visual_prompt": "Scientific nutritional food portion study photo, top-down 45-degree angle, placed on a plain circular 23cm white matte ceramic plate, centered on neutral light-slate background, soft diffused overhead lighting, standard stainless steel spoon and fork on sides for scale reference. An extra-large heavy heaping portion of [food] filling 95% of plate area, tall conical mound, crisp culinary texture, 8k resolution, realistic."
+      "weight_gram": 400.0,
+      "description": "Porsi jumbo (~400g)",
+      "visual_prompt": "..."
     }
   ]
 }`
@@ -307,20 +320,124 @@ func (c *Client) GeneratePortionImage(ctx context.Context, prompt, foodName, por
 		}
 	}
 
-	// Tier 2 Fallback: HuggingFace Inference Router (FLUX.1-schnell via fal-ai) jika HF_API_KEY tersedia
+	// Tier 2 Fallback: Cloudflare Workers AI (@cf/black-forest-labs/flux-1-schnell) — gratis 10k neurons/hari
+	if c.cfAccountID != "" && c.cfAPIToken != "" {
+		if cfURL, err := c.generateCloudflareImage(ctx, prompt); err == nil && cfURL != "" {
+			return cfURL, nil
+		}
+	}
+
+	// Tier 3 Fallback: HuggingFace Inference Router (FLUX.1-schnell via fal-ai) jika HF_API_KEY tersedia
 	if c.hfAPIKey != "" {
 		if hfURL, err := c.generateHuggingFaceImage(ctx, prompt); err == nil && hfURL != "" {
 			return hfURL, nil
 		}
 	}
 
-	// Tier 3 Fallback: Pollinations.ai
+	// Tier 4 Fallback: Pollinations.ai
 	if polURL, err := c.generatePollinationsImage(ctx, prompt, portionLabel); err == nil && polURL != "" {
 		return polURL, nil
 	}
 
-	// Tier 4 Last-Resort Fallback: SVG piring standar
+	// Tier 5 Last-Resort Fallback: SVG piring standar
 	return generateSVGPlatePlaceholder(foodName, portionLabel, weightGram), nil
+}
+
+// generateCloudflareImage - generate foto realistis gratis via Cloudflare Workers AI (FLUX.2-dev lalu fallback Lucid Origin)
+func (c *Client) generateCloudflareImage(ctx context.Context, prompt string) (string, error) {
+	if strings.TrimSpace(prompt) == "" {
+		return "", fmt.Errorf("prompt kosong")
+	}
+
+	// 1. Primary: @cf/black-forest-labs/flux-2-dev (multipart/form-data, paling akurat untuk makanan lokal)
+	if b64, err := c.callCloudflareFlux2Dev(ctx, prompt); err == nil && b64 != "" {
+		return b64, nil
+	}
+
+	// 2. Fallback: @cf/leonardo/lucid-origin (JSON, cepat & tajam)
+	return c.callCloudflareJSONImage(ctx, "@cf/leonardo/lucid-origin", prompt)
+}
+
+func (c *Client) callCloudflareFlux2Dev(ctx context.Context, prompt string) (string, error) {
+	var bodyBuf bytes.Buffer
+	writer := multipart.NewWriter(&bodyBuf)
+	_ = writer.WriteField("prompt", prompt)
+	_ = writer.WriteField("width", "768")
+	_ = writer.WriteField("height", "512")
+	_ = writer.Close()
+
+	endpoint := fmt.Sprintf("https://api.cloudflare.com/client/v4/accounts/%s/ai/run/@cf/black-forest-labs/flux-2-dev", c.cfAccountID)
+	req, err := http.NewRequestWithContext(ctx, "POST", endpoint, &bodyBuf)
+	if err != nil {
+		return "", err
+	}
+	req.Header.Set("Authorization", "Bearer "+c.cfAPIToken)
+	req.Header.Set("Content-Type", writer.FormDataContentType())
+
+	resp, err := c.httpClient.Do(req)
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return "", fmt.Errorf("flux-2-dev HTTP %d", resp.StatusCode)
+	}
+
+	bodyBytes, err := io.ReadAll(io.LimitReader(resp.Body, 8*1024*1024))
+	if err != nil {
+		return "", err
+	}
+	var cfResp struct {
+		Success bool `json:"success"`
+		Result  struct {
+			Image string `json:"image"`
+		} `json:"result"`
+	}
+	if err := json.Unmarshal(bodyBytes, &cfResp); err == nil && cfResp.Success && cfResp.Result.Image != "" {
+		return fmt.Sprintf("data:image/jpeg;base64,%s", cfResp.Result.Image), nil
+	}
+	return "", fmt.Errorf("flux-2-dev unexpected response")
+}
+
+func (c *Client) callCloudflareJSONImage(ctx context.Context, model, prompt string) (string, error) {
+	endpoint := fmt.Sprintf("https://api.cloudflare.com/client/v4/accounts/%s/ai/run/%s", c.cfAccountID, model)
+	payload := map[string]interface{}{
+		"prompt": prompt,
+		"width":  768,
+		"height": 512,
+	}
+	jsonBytes, _ := json.Marshal(payload)
+	req, err := http.NewRequestWithContext(ctx, "POST", endpoint, bytes.NewBuffer(jsonBytes))
+	if err != nil {
+		return "", err
+	}
+	req.Header.Set("Authorization", "Bearer "+c.cfAPIToken)
+	req.Header.Set("Content-Type", "application/json")
+
+	resp, err := c.httpClient.Do(req)
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return "", fmt.Errorf("cloudflare ai HTTP %d", resp.StatusCode)
+	}
+
+	bodyBytes, err := io.ReadAll(io.LimitReader(resp.Body, 8*1024*1024))
+	if err != nil {
+		return "", err
+	}
+
+	var cfResp struct {
+		Success bool `json:"success"`
+		Result  struct {
+			Image string `json:"image"`
+		} `json:"result"`
+	}
+	if err := json.Unmarshal(bodyBytes, &cfResp); err == nil && cfResp.Success && cfResp.Result.Image != "" {
+		return fmt.Sprintf("data:image/jpeg;base64,%s", cfResp.Result.Image), nil
+	}
+	return "", fmt.Errorf("cloudflare ai unexpected response")
 }
 
 // generateHuggingFaceImage - generate foto JPEG via HuggingFace Inference Router (fal-ai/flux/schnell)
