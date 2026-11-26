@@ -7,8 +7,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log"
 	"net/http"
+	"strings"
+	"time"
 
 	"github.com/google/uuid"
 )
@@ -71,6 +74,19 @@ func (s *service) AnalyzeNutrition(userID string, req NutritionAnalysisRequest) 
 		},
 	}
 
+	var gender *string
+	var birthDate *time.Time
+	if demo, err := s.repo.GetUserDemographics(userID); err == nil && demo != nil {
+		gender = demo.Gender
+		birthDate = demo.BirthDate
+	}
+	akgRef := LookupAKGPMK2019(gender, birthDate, time.Now())
+
+	catalogHint := ""
+	if foodNames, err := s.repo.ListCatalogFoodNames(30); err == nil && len(foodNames) > 0 {
+		catalogHint = fmt.Sprintf("\n\nKATALOG MAKANAN TERSEDIA (prioritaskan ini untuk recommended_foods bila relevan):\n%s", strings.Join(foodNames, ", "))
+	}
+
 	payloadBytes, _ := json.MarshalIndent(inputPayload, "", "  ")
 	// Prompt ini hanya menjelaskan BENTUK INPUT. Skema output, bahasa, dan angka
 	// rujukan AKG dipegang groq.Client agar satu tempat saja yang mendefinisikannya.
@@ -79,9 +95,16 @@ func (s *service) AnalyzeNutrition(userID string, req NutritionAnalysisRequest) 
 - missing_foods: makanan yang dilaporkan responden tapi belum ada di database (boleh kosong)
 - daily_total: total energi (kkal), protein (g), karbohidrat (g), lemak (g) sehari
 
-Analisis daily_total terhadap angka rujukan, lalu perhatikan pola meals_data
-(waktu makan yang terlewat, keragaman bahan) saat menyusun rekomendasi.`
-	result, err := s.groq.Analyze(systemPrompt, string(payloadBytes))
+Analisis daily_total terhadap angka rujukan AKG, lalu perhatikan pola meals_data
+(waktu makan yang terlewat, keragaman bahan) saat menyusun rekomendasi.` + catalogHint
+	result, err := s.groq.AnalyzeWithAKG(systemPrompt, string(payloadBytes), &groq.AKGSpec{
+		GroupLabel: akgRef.GroupLabel,
+		EnergyKcal: akgRef.EnergyKcal,
+		ProteinG:   akgRef.ProteinG,
+		CarbsG:     akgRef.CarbsG,
+		FatG:       akgRef.FatG,
+		Source:     akgRef.Source,
+	})
 	if err != nil {
 		if appErr, ok := err.(*utils.AppError); ok {
 			return nil, appErr

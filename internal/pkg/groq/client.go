@@ -160,17 +160,44 @@ func (c *Client) Complete(ctx context.Context, systemPrompt, userPrompt string, 
 	}, nil
 }
 
-// Analyze - panggil Groq dengan prompt analisis gizi siap pakai
+// AKGSpec mendefinisikan nilai rujukan Angka Kecukupan Gizi harian yang disuntikkan ke prompt.
+type AKGSpec struct {
+	GroupLabel string
+	EnergyKcal int
+	ProteinG   int
+	CarbsG     int
+	FatG       int
+	Source     string
+}
+
+// Analyze - panggil Groq dengan prompt analisis gizi siap pakai (fallback AKG rata-rata dewasa)
 func (c *Client) Analyze(systemPrompt, userPrompt string) (*Result, error) {
-	fullSystemPrompt := `You are a nutrition analyst reviewing 24-hour food recall data from Indonesia.
+	return c.AnalyzeWithAKG(systemPrompt, userPrompt, nil)
+}
+
+// AnalyzeWithAKG - panggil Groq dengan acuan AKG dinamis (misal PMK No. 28 Tahun 2019)
+func (c *Client) AnalyzeWithAKG(systemPrompt, userPrompt string, akg *AKGSpec) (*Result, error) {
+	ref := AKGSpec{
+		GroupLabel: "rata-rata dewasa Indonesia",
+		EnergyKcal: 2150,
+		ProteinG:   60,
+		CarbsG:     320,
+		FatG:       65,
+		Source:     "Rata-rata dewasa Indonesia",
+	}
+	if akg != nil && akg.EnergyKcal > 0 {
+		ref = *akg
+	}
+
+	fullSystemPrompt := fmt.Sprintf(`You are a nutrition analyst reviewing 24-hour food recall data from Indonesia.
 
 OUTPUT LANGUAGE: every human-readable string you produce (overall_message, description,
 ai_recommendation, recommended_foods, health_insight, suggested_activities) MUST be written
 in Bahasa Indonesia. Only the enum values below stay in English.
 
-REFERENCE (Angka Kecukupan Gizi, rata-rata dewasa Indonesia, per hari):
-energi 2150 kkal, protein 60 g, karbohidrat 320 g, lemak 65 g.
-Bandingkan daily_total terhadap angka ini. Toleransi +/-10% dihitung "good";
+REFERENCE (Angka Kecukupan Gizi %s, kelompok %s, per hari):
+energi %d kkal, protein %d g, karbohidrat %d g, lemak %d g.
+Bandingkan daily_total terhadap angka ini. Toleransi +/-10%% dihitung "good";
 di bawahnya "low"/"less", di atasnya "high"/"excess".
 
 Return ONLY valid JSON matching this schema:
@@ -186,10 +213,11 @@ Return ONLY valid JSON matching this schema:
 
 RULES:
 - nutritional_analysis harus berisi tepat 4 item, satu untuk tiap label di atas, urut sesuai daftar.
-- recommended_foods: 3-5 nama makanan Indonesia yang benar-benar mudah didapat.
+- recommended_foods: 3-5 nama makanan Indonesia yang benar-benar mudah didapat (prioritaskan dari daftar katalog bila tersedia di prompt).
 - suggested_activities: 2-4 aktivitas fisik yang realistis.
 - Setiap description maksimal 2 kalimat. Jangan mengarang angka yang tidak ada di input.
-- Jangan menambahkan pagar markdown atau teks apa pun di luar objek JSON.`
+- Jangan menambahkan pagar markdown atau teks apa pun di luar objek JSON.`,
+		ref.Source, ref.GroupLabel, ref.EnergyKcal, ref.ProteinG, ref.CarbsG, ref.FatG)
 
 	return c.Complete(nil, fullSystemPrompt+"\n\n"+systemPrompt, userPrompt, 0.2, true)
 }

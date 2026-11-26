@@ -104,6 +104,7 @@ Tugasmu: Diberikan nama makanan Indonesia (dan deskripsi opsional), hasilkan ana
   * Kamera: "high-angle 50-degree overhead studio food photography".
   * Alat Skala: "single stainless steel tablespoon placed vertically on the right side outside the plate facing upward, NO fork, NO other cutlery".
   * Wadah: pilih "plain circular 23cm matte white ceramic dinner plate" (makanan padat/lauk/nasi), "plain white ceramic bowl on white plate" (berkuah/bubur), atau "plain clear glass tumbler" (minuman).
+  * Larangan Keras (Negative Constraints): wajib tutup setiap visual_prompt dengan ", no text, no watermark, no labels, no extra garnish".
 - Adaptasi porsi A, B, C, D di visual_prompt sesuai photo_type:
   * Jika "series": bedakan volume isi di piring/mangkuk — A (small ~25% area), B (medium ~50% area), C (large ~75% area), D (extra-large generous heaping ~90% area).
   * Jika "range": bedakan ukuran fisik satuan makanan — A (one small-sized unit), B (one medium standard unit), C (one large unit), D (one extra-large jumbo unit or 2 units).
@@ -114,7 +115,7 @@ Tugasmu: Diberikan nama makanan Indonesia (dan deskripsi opsional), hasilkan ana
   "food_name": "Nama Baku Indonesia",
   "local_name": "Nama Daerah / Populer",
   "description": "Deskripsi singkat komposisi bahan utama & cara pengolahan",
-  "category_name": "Makanan Pokok / Lauk Hewani / Lauk Nabati / Sayuran / Buah / Snack / Minuman",
+  "category_name": "Pilih SATU paling tepat: Makanan Pokok / Lauk Hewani / Lauk Nabati / Sayuran / Buah / Kue & Jajanan / Kacang & Biji / Bahan Campuran / Minuman Dalam Kemasan / Gula & Pemanis / Hasil Laut / Produk Olahan / Bumbu & Pelengkap",
   "photo_type": "series",
   "calories_per_100g": 115.0,
   "protein_per_100g": 4.2,
@@ -126,7 +127,7 @@ Tugasmu: Diberikan nama makanan Indonesia (dan deskripsi opsional), hasilkan ana
       "label": "Kecil",
       "weight_gram": 100.0,
       "description": "Porsi kecil (~100g)",
-      "visual_prompt": "High-angle 50-degree overhead studio food photography on pure seamless stark white (#FFFFFF) background, even diffused softbox lighting, plain white ceramic bowl on a white plate, single stainless steel tablespoon placed vertically on the right side facing upward, NO fork. A small portion (~25% bowl capacity) of [descriptive English food appearance], crisp realistic culinary texture, photorealistic."
+      "visual_prompt": "High-angle 50-degree overhead studio food photography on pure seamless stark white (#FFFFFF) background, even diffused softbox lighting, plain white ceramic bowl on a white plate, single stainless steel tablespoon placed vertically on the right side facing upward, NO fork. A small portion (~25% bowl capacity) of [descriptive English food appearance], crisp realistic culinary texture, photorealistic, no text, no watermark, no labels, no extra garnish."
     },
     {
       "code": "B",
@@ -174,25 +175,42 @@ Tugasmu: Diberikan nama makanan Indonesia (dan deskripsi opsional), hasilkan ana
 		return nil, err
 	}
 
-	url := fmt.Sprintf("https://generativelanguage.googleapis.com/v1beta/models/%s:generateContent?key=%s", c.model, c.apiKey)
-	req, err := http.NewRequestWithContext(ctx, "POST", url, bytes.NewBuffer(jsonBytes))
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("Content-Type", "application/json")
-
-	resp, err := c.httpClient.Do(req)
-	if err != nil {
-		return c.fallbackEstimation(foodName, description), nil
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK {
-		return c.fallbackEstimation(foodName, description), nil
+	modelsToTry := []string{c.model}
+	if c.model != "gemini-2.5-flash" {
+		modelsToTry = append(modelsToTry, "gemini-2.5-flash")
+	} else {
+		modelsToTry = append(modelsToTry, "gemini-flash-latest")
 	}
 
-	bodyBytes, err := io.ReadAll(resp.Body)
-	if err != nil {
+	var bodyBytes []byte
+	for _, m := range modelsToTry {
+		url := fmt.Sprintf("https://generativelanguage.googleapis.com/v1beta/models/%s:generateContent?key=%s", m, c.apiKey)
+		req, reqErr := http.NewRequestWithContext(ctx, "POST", url, bytes.NewBuffer(jsonBytes))
+		if reqErr != nil {
+			continue
+		}
+		req.Header.Set("Content-Type", "application/json")
+
+		resp, doErr := c.httpClient.Do(req)
+		if doErr != nil {
+			continue
+		}
+		if resp.StatusCode == http.StatusOK {
+			b, readErr := io.ReadAll(resp.Body)
+			resp.Body.Close()
+			if readErr == nil {
+				bodyBytes = b
+				break
+			}
+			continue
+		}
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusTooManyRequests && resp.StatusCode < 500 {
+			break
+		}
+	}
+
+	if len(bodyBytes) == 0 {
 		return c.fallbackEstimation(foodName, description), nil
 	}
 
@@ -320,9 +338,9 @@ func (c *Client) GeneratePortionImage(ctx context.Context, prompt, foodName, por
 		}
 	}
 
-	// Tier 2 Fallback: Cloudflare Workers AI (@cf/black-forest-labs/flux-1-schnell) — gratis 10k neurons/hari
+	// Tier 2 Fallback: Cloudflare Workers AI (FLUX.2-dev lalu fallback Lucid Origin) — dengan seed konsisten per makanan
 	if c.cfAccountID != "" && c.cfAPIToken != "" {
-		if cfURL, err := c.generateCloudflareImage(ctx, prompt); err == nil && cfURL != "" {
+		if cfURL, err := c.generateCloudflareImage(ctx, prompt, foodSeed(foodName)); err == nil && cfURL != "" {
 			return cfURL, nil
 		}
 	}
@@ -343,27 +361,36 @@ func (c *Client) GeneratePortionImage(ctx context.Context, prompt, foodName, por
 	return generateSVGPlatePlaceholder(foodName, portionLabel, weightGram), nil
 }
 
+func foodSeed(foodName string) uint32 {
+	h := fnv.New32a()
+	_, _ = h.Write([]byte(strings.ToLower(strings.TrimSpace(foodName))))
+	return (h.Sum32() % 900000) + 100000
+}
+
 // generateCloudflareImage - generate foto realistis gratis via Cloudflare Workers AI (FLUX.2-dev lalu fallback Lucid Origin)
-func (c *Client) generateCloudflareImage(ctx context.Context, prompt string) (string, error) {
+func (c *Client) generateCloudflareImage(ctx context.Context, prompt string, seed uint32) (string, error) {
 	if strings.TrimSpace(prompt) == "" {
 		return "", fmt.Errorf("prompt kosong")
 	}
 
 	// 1. Primary: @cf/black-forest-labs/flux-2-dev (multipart/form-data, paling akurat untuk makanan lokal)
-	if b64, err := c.callCloudflareFlux2Dev(ctx, prompt); err == nil && b64 != "" {
+	if b64, err := c.callCloudflareFlux2Dev(ctx, prompt, seed); err == nil && b64 != "" {
 		return b64, nil
 	}
 
 	// 2. Fallback: @cf/leonardo/lucid-origin (JSON, cepat & tajam)
-	return c.callCloudflareJSONImage(ctx, "@cf/leonardo/lucid-origin", prompt)
+	return c.callCloudflareJSONImage(ctx, "@cf/leonardo/lucid-origin", prompt, seed)
 }
 
-func (c *Client) callCloudflareFlux2Dev(ctx context.Context, prompt string) (string, error) {
+func (c *Client) callCloudflareFlux2Dev(ctx context.Context, prompt string, seed uint32) (string, error) {
 	var bodyBuf bytes.Buffer
 	writer := multipart.NewWriter(&bodyBuf)
 	_ = writer.WriteField("prompt", prompt)
 	_ = writer.WriteField("width", "768")
 	_ = writer.WriteField("height", "512")
+	if seed > 0 {
+		_ = writer.WriteField("seed", fmt.Sprintf("%d", seed))
+	}
 	_ = writer.Close()
 
 	endpoint := fmt.Sprintf("https://api.cloudflare.com/client/v4/accounts/%s/ai/run/@cf/black-forest-labs/flux-2-dev", c.cfAccountID)
@@ -399,12 +426,15 @@ func (c *Client) callCloudflareFlux2Dev(ctx context.Context, prompt string) (str
 	return "", fmt.Errorf("flux-2-dev unexpected response")
 }
 
-func (c *Client) callCloudflareJSONImage(ctx context.Context, model, prompt string) (string, error) {
+func (c *Client) callCloudflareJSONImage(ctx context.Context, model, prompt string, seed uint32) (string, error) {
 	endpoint := fmt.Sprintf("https://api.cloudflare.com/client/v4/accounts/%s/ai/run/%s", c.cfAccountID, model)
 	payload := map[string]interface{}{
 		"prompt": prompt,
 		"width":  768,
 		"height": 512,
+	}
+	if seed > 0 {
+		payload["seed"] = seed
 	}
 	jsonBytes, _ := json.Marshal(payload)
 	req, err := http.NewRequestWithContext(ctx, "POST", endpoint, bytes.NewBuffer(jsonBytes))
