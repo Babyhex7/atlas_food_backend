@@ -9,7 +9,7 @@ type SubmitSurveyRequest struct {
 	ParticipantID   string            `json:"participant_id"`
 	RespondentName  string            `json:"respondent_name"`
 	RespondentEmail string            `json:"respondent_email"`
-	MealsData       []MealData        `json:"meals_data" binding:"required"`
+	MealsData       []MealData        `json:"meals_data"`
 	DailyTotal      DailyTotal        `json:"daily_total"`
 	MissingFoods    []MissingFoodData `json:"missing_foods"`
 }
@@ -18,7 +18,7 @@ type SubmitSurveyRequest struct {
 type MealData struct {
 	Name      string     `json:"name" binding:"required"`
 	Time      string     `json:"time"`
-	Foods     []FoodData `json:"foods" binding:"required"`
+	Foods     []FoodData `json:"foods"`
 	MealTotal DailyTotal `json:"meal_total"`
 }
 

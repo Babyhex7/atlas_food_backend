@@ -52,8 +52,8 @@ func (s *submissionService) SubmitSurvey(req SubmitSurveyRequest, userID string)
 	if req.SurveyID == "" {
 		return nil, errors.New("survey_id wajib diisi")
 	}
-	if len(req.MealsData) == 0 {
-		return nil, errors.New("minimal 1 waktu makan harus diisi")
+	if len(req.MealsData) == 0 && len(req.MissingFoods) == 0 {
+		return nil, errors.New("minimal 1 waktu makan atau catatan makanan harus diisi")
 	}
 	if userID == "" {
 		return nil, utils.NewAppError(401, "UNAUTHORIZED", "Login diperlukan")
@@ -100,7 +100,7 @@ func (s *submissionService) SubmitSurvey(req SubmitSurveyRequest, userID string)
 			}
 		}
 	}
-	if !hasFood {
+	if !hasFood && len(req.MissingFoods) == 0 {
 		return nil, errors.New("minimal 1 makanan harus diisi sebelum submit")
 	}
 
@@ -356,6 +356,25 @@ func (s *submissionService) calculateTotals(req *SubmitSurveyRequest) error {
 			mealProtein += protein
 			mealCarbs += carbs
 			mealFat += fat
+
+			// Hitung nutrisi bahan tambahan (Step 4: additionals) yang memiliki FoodID valid
+			for _, add := range req.MealsData[i].Foods[j].Additionals {
+				if add.FoodID == "" || add.AmountValue <= 0 {
+					continue
+				}
+				gram := additionalToGram(add.AmountValue, add.Unit)
+				if gram <= 0 {
+					continue
+				}
+				ae, ap, ac, af, addErr := s.calculateNutrientsByFoodID(add.FoodID, gram)
+				if addErr != nil {
+					continue // abaikan jika food_id tambahan tidak ditemukan agar submit tidak gagal
+				}
+				mealEnergy += ae
+				mealProtein += ap
+				mealCarbs += ac
+				mealFat += af
+			}
 		}
 
 		// Update meal totals
@@ -389,16 +408,20 @@ func (s *submissionService) calculateFoodNutrients(food FoodData) (float64, floa
 	if food.FoodID == "" || strings.HasPrefix(food.FoodID, "missing-") {
 		return food.Nutrients.Energy, food.Nutrients.Protein, food.Nutrients.Carbs, food.Nutrients.Fat, nil
 	}
+	return s.calculateNutrientsByFoodID(food.FoodID, food.PortionGram)
+}
 
+// calculateNutrientsByFoodID mengambil nilai gizi per 100g dari DB dan menskalakannya ke gram.
+func (s *submissionService) calculateNutrientsByFoodID(foodID string, gram float64) (float64, float64, float64, float64, error) {
 	if s.foodRepo == nil {
 		return 0, 0, 0, 0, errors.New("food repository tidak tersedia")
 	}
 
-	if _, err := s.foodRepo.GetFoodByID(food.FoodID); err != nil {
+	if _, err := s.foodRepo.GetFoodByID(foodID); err != nil {
 		return 0, 0, 0, 0, errors.New("makanan tidak ditemukan di database")
 	}
 
-	nutrients, err := s.foodRepo.GetNutrientsByFoodID(food.FoodID)
+	nutrients, err := s.foodRepo.GetNutrientsByFoodID(foodID)
 	if err != nil {
 		return 0, 0, 0, 0, errors.New("gagal mengambil nutrisi makanan")
 	}
@@ -417,31 +440,98 @@ func (s *submissionService) calculateFoodNutrients(food FoodData) (float64, floa
 		}
 	}
 
-	factor := food.PortionGram / 100
+	factor := gram / 100
 	return energyPer100 * factor, proteinPer100 * factor, carbsPer100 * factor, fatPer100 * factor, nil
 }
 
-// ExportSubmissionsCSV - generate CSV untuk export data survey
+// additionalToGram mengonversi satuan URT bahan tambahan ke perkiraan gram.
+func additionalToGram(value float64, unit string) float64 {
+	switch strings.ToLower(strings.TrimSpace(unit)) {
+	case "g", "gram", "gr":
+		return value
+	case "ml":
+		return value
+	case "mg":
+		return value / 1000
+	case "sdt", "sendok teh":
+		return value * 5
+	case "sdm", "sendok makan":
+		return value * 15
+	case "gelas", "cup":
+		return value * 240
+	default:
+		// porsi, bungkus, buah, butir, potong -> estimasi 15g per unit standar pelengkap
+		return value * 15
+	}
+}
+
+// ExportSubmissionsCSV - generate CSV untuk export data survey (paginasi penuh + additionals & missing_foods)
 func (s *submissionService) ExportSubmissionsCSV(surveyID string) ([]byte, string, error) {
-	submissions, _, err := s.repo.ListSubmissionsBySurvey(surveyID, 1, 1000) // limit 1000 for export
-	if err != nil {
-		return nil, "", err
+	const pageSize = 500
+	var allSubmissions []SurveySubmission
+	for page := 1; ; page++ {
+		batch, _, err := s.repo.ListSubmissionsBySurvey(surveyID, page, pageSize)
+		if err != nil {
+			return nil, "", err
+		}
+		allSubmissions = append(allSubmissions, batch...)
+		if len(batch) < pageSize {
+			break
+		}
 	}
 
-	// Buat buffer untuk CSV
-	// Note: In real production, use streaming for large data
 	var buf strings.Builder
 	writer := csv.NewWriter(&buf)
 
 	// Header
-	writer.Write([]string{"SubmissionID", "Respondent", "Meal", "Food", "Portion(g)", "Energy", "Protein", "Carbs", "Fat", "SubmittedAt"})
+	writer.Write([]string{"SubmissionID", "Respondent", "Meal", "Food", "Portion(g)", "Energy", "Protein", "Carbs", "Fat", "Additionals", "MissingFoods", "SubmittedAt"})
 
-	for _, sub := range submissions {
+	for _, sub := range allSubmissions {
 		var meals []MealData
-		json.Unmarshal([]byte(sub.MealsData), &meals)
+		_ = json.Unmarshal([]byte(sub.MealsData), &meals)
+
+		var missing []MissingFoodData
+		_ = json.Unmarshal([]byte(sub.MissingFoods), &missing)
+		missingParts := make([]string, 0, len(missing))
+		for _, mf := range missing {
+			if strings.TrimSpace(mf.Name) != "" {
+				missingParts = append(missingParts, mf.Name)
+			}
+		}
+		missingStr := strings.Join(missingParts, "; ")
+
+		if len(meals) == 0 && missingStr != "" {
+			writer.Write([]string{
+				sub.ID,
+				sub.RespondentName,
+				"-",
+				"-",
+				"0.00",
+				"0.00",
+				"0.00",
+				"0.00",
+				"0.00",
+				"",
+				missingStr,
+				sub.SubmittedAt.Format("2006-01-02 15:04:05"),
+			})
+			continue
+		}
 
 		for _, m := range meals {
 			for _, f := range m.Foods {
+				addParts := make([]string, 0, len(f.Additionals))
+				for _, add := range f.Additionals {
+					if strings.TrimSpace(add.Name) != "" {
+						if add.Amount != "" {
+							addParts = append(addParts, fmt.Sprintf("%s (%s)", add.Name, add.Amount))
+						} else if add.AmountValue > 0 {
+							addParts = append(addParts, fmt.Sprintf("%s (%.4g %s)", add.Name, add.AmountValue, add.Unit))
+						} else {
+							addParts = append(addParts, add.Name)
+						}
+					}
+				}
 				writer.Write([]string{
 					sub.ID,
 					sub.RespondentName,
@@ -452,6 +542,8 @@ func (s *submissionService) ExportSubmissionsCSV(surveyID string) ([]byte, strin
 					fmt.Sprintf("%.2f", f.Nutrients.Protein),
 					fmt.Sprintf("%.2f", f.Nutrients.Carbs),
 					fmt.Sprintf("%.2f", f.Nutrients.Fat),
+					strings.Join(addParts, "; "),
+					missingStr,
 					sub.SubmittedAt.Format("2006-01-02 15:04:05"),
 				})
 			}
