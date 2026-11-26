@@ -2,9 +2,11 @@ package auth
 
 // RegisterRequest - DTO untuk request register
 type RegisterRequest struct {
-	Email    string `json:"email" binding:"required,email"`
-	Password string `json:"password" binding:"required,min=8"`
-	Name     string `json:"name" binding:"required,min=2,max=100"`
+	Email     string  `json:"email" binding:"required,email"`
+	Password  string  `json:"password" binding:"required,min=8"`
+	Name      string  `json:"name" binding:"required,min=2,max=100"`
+	Gender    *string `json:"gender"`
+	BirthDate *string `json:"birth_date"` // format "2006-01-02"
 }
 
 // LoginRequest - DTO untuk request login
@@ -44,11 +46,13 @@ type AuthResponse struct {
 
 // UserInfo - informasi user untuk response
 type UserInfo struct {
-	ID       string `json:"id"`
-	Email    string `json:"email"`
-	Name     string `json:"name"`
-	Role     string `json:"role"`
-	IsActive bool   `json:"is_active"`
+	ID        string  `json:"id"`
+	Email     string  `json:"email"`
+	Name      string  `json:"name"`
+	Gender    *string `json:"gender,omitempty"`
+	BirthDate *string `json:"birth_date,omitempty"`
+	Role      string  `json:"role"`
+	IsActive  bool    `json:"is_active"`
 }
 
 // ProfileResponse - DTO untuk response profile

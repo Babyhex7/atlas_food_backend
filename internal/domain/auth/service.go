@@ -42,6 +42,24 @@ func NewService(repo Repository, storageSvc ...storage.Service) Service {
 	return &authService{repo: repo, storage: s}
 }
 
+// validateGenderAndBirthDate memvalidasi gender ('male'/'female') dan birth_date ('YYYY-MM-DD', tidak di masa depan).
+func validateGenderAndBirthDate(gender, birthDate *string) (*time.Time, error) {
+	if gender != nil && *gender != "" && *gender != "male" && *gender != "female" {
+		return nil, errors.New("gender tidak valid")
+	}
+	if birthDate == nil || *birthDate == "" {
+		return nil, nil
+	}
+	parsed, err := time.Parse("2006-01-02", *birthDate)
+	if err != nil {
+		return nil, errors.New("format tanggal lahir tidak valid")
+	}
+	if parsed.After(time.Now()) {
+		return nil, errors.New("tanggal lahir tidak boleh di masa depan")
+	}
+	return &parsed, nil
+}
+
 // Register - daftarkan user baru
 func (s *authService) Register(req RegisterRequest) (*AuthResponse, error) {
 	// Cek apakah email sudah terdaftar
@@ -50,10 +68,21 @@ func (s *authService) Register(req RegisterRequest) (*AuthResponse, error) {
 		return nil, errors.New("email sudah terdaftar")
 	}
 
+	birthDate, err := validateGenderAndBirthDate(req.Gender, req.BirthDate)
+	if err != nil {
+		return nil, err
+	}
+
 	// Hash password
 	hashedPassword, err := utils.HashPassword(req.Password)
 	if err != nil {
 		return nil, errors.New("gagal hash password")
+	}
+
+	var gender *string
+	if req.Gender != nil && *req.Gender != "" {
+		g := *req.Gender
+		gender = &g
 	}
 
 	// Buat user baru
@@ -62,6 +91,8 @@ func (s *authService) Register(req RegisterRequest) (*AuthResponse, error) {
 		Email:        req.Email,
 		PasswordHash: hashedPassword,
 		Name:         req.Name,
+		Gender:       gender,
+		BirthDate:    birthDate,
 		Role:         "respondent", // default role
 		IsActive:     true,
 	}
@@ -76,13 +107,21 @@ func (s *authService) Register(req RegisterRequest) (*AuthResponse, error) {
 		return nil, err
 	}
 
+	var birthDateStr *string
+	if user.BirthDate != nil {
+		formatted := user.BirthDate.Format("2006-01-02")
+		birthDateStr = &formatted
+	}
+
 	return &AuthResponse{
 		User: UserInfo{
-			ID:       user.ID,
-			Email:    user.Email,
-			Name:     user.Name,
-			Role:     user.Role,
-			IsActive: user.IsActive,
+			ID:        user.ID,
+			Email:     user.Email,
+			Name:      user.Name,
+			Gender:    user.Gender,
+			BirthDate: birthDateStr,
+			Role:      user.Role,
+			IsActive:  user.IsActive,
 		},
 		AccessToken:  accessToken,
 		RefreshToken: refreshToken,
@@ -192,20 +231,9 @@ func (s *authService) UpdateProfile(userID string, req UpdateProfileRequest) (*P
 		return nil, errors.New("user tidak ditemukan")
 	}
 
-	if req.Gender != nil && *req.Gender != "" && *req.Gender != "male" && *req.Gender != "female" {
-		return nil, errors.New("gender tidak valid")
-	}
-
-	var birthDate *time.Time
-	if req.BirthDate != nil && *req.BirthDate != "" {
-		parsed, err := time.Parse("2006-01-02", *req.BirthDate)
-		if err != nil {
-			return nil, errors.New("format tanggal lahir tidak valid")
-		}
-		if parsed.After(time.Now()) {
-			return nil, errors.New("tanggal lahir tidak boleh di masa depan")
-		}
-		birthDate = &parsed
+	birthDate, err := validateGenderAndBirthDate(req.Gender, req.BirthDate)
+	if err != nil {
+		return nil, err
 	}
 
 	// PATCH: field yang TIDAK dikirim harus dibiarkan apa adanya. Sebelumnya
