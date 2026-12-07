@@ -256,3 +256,66 @@ func TestUnregisterKeepsOtherTab(t *testing.T) {
 		t.Fatal("tab yang masih terbuka ikut terputus")
 	}
 }
+
+// TestUpdateUserRoleBlocksReescalationWithOldInvite - peserta yang diturunkan
+// dari editor ke viewer tidak boleh naik kembali ke editor hanya dengan refresh
+// memakai ?invite= lama, namun undangan BARU yang dibuat setelahnya tetap berlaku.
+func TestUpdateUserRoleBlocksReescalationWithOldInvite(t *testing.T) {
+	hub := NewHub()
+	go hub.Run()
+	defer hub.Stop()
+
+	owner := newTestClient(hub, "room-role-guard", "user-owner", "Budi")
+	hub.registerClient(owner)
+
+	oldInv := hub.Invites().Create("room-role-guard", RoomRoleEditor, "user-owner", time.Hour)
+	guest := newTestClient(hub, "room-role-guard", "user-guest", "Sari")
+	guest.SetRoomRole(hub.ResolveRoomRole("room-role-guard", "user-guest", oldInv.Token))
+	hub.registerClient(guest)
+	if guest.RoomRole() != RoomRoleEditor {
+		t.Fatalf("awal masuk harus editor, dapat %q", guest.RoomRole())
+	}
+
+	time.Sleep(5 * time.Millisecond)
+	if err := hub.UpdateUserRole("room-role-guard", "user-owner", "user-guest", RoomRoleViewer); err != nil {
+		t.Fatalf("UpdateUserRole gagal: %v", err)
+	}
+	if guest.RoomRole() != RoomRoleViewer {
+		t.Fatalf("socket aktif harus langsung viewer, dapat %q", guest.RoomRole())
+	}
+
+	// Reconnect memakai invite lama — harus tetap viewer
+	if got := hub.ResolveRoomRole("room-role-guard", "user-guest", oldInv.Token); got != RoomRoleViewer {
+		t.Fatalf("invite lama menaikkan role kembali ke %q, seharusnya tetap viewer", got)
+	}
+
+	// Invite baru setelah demotion — boleh menaikkan kembali ke editor
+	time.Sleep(5 * time.Millisecond)
+	newInv := hub.Invites().Create("room-role-guard", RoomRoleEditor, "user-owner", time.Hour)
+	if got := hub.ResolveRoomRole("room-role-guard", "user-guest", newInv.Token); got != RoomRoleEditor {
+		t.Fatalf("invite baru seharusnya berlaku sebagai editor, dapat %q", got)
+	}
+}
+
+// TestUpdateUserRoleGuards - owner tidak bisa demote diri sendiri, tidak bisa
+// ubah non-member, dan owner yang membuka link viewer tetap owner.
+func TestUpdateUserRoleGuards(t *testing.T) {
+	hub := NewHub()
+	go hub.Run()
+	defer hub.Stop()
+
+	owner := newTestClient(hub, "room-role-safe", "user-owner", "Budi")
+	hub.registerClient(owner)
+
+	if err := hub.UpdateUserRole("room-role-safe", "user-owner", "user-owner", RoomRoleViewer); err == nil {
+		t.Fatal("owner seharusnya tidak bisa menurunkan rolenya sendiri")
+	}
+	if err := hub.UpdateUserRole("room-role-safe", "user-owner", "user-asing", RoomRoleEditor); err == nil {
+		t.Fatal("seharusnya menolak perubahan role untuk non-member")
+	}
+
+	viewerInv := hub.Invites().Create("room-role-safe", RoomRoleViewer, "user-owner", time.Hour)
+	if got := hub.ResolveRoomRole("room-role-safe", "user-owner", viewerInv.Token); got != RoomRoleOwner {
+		t.Fatalf("owner yang membuka link viewer berubah menjadi %q", got)
+	}
+}

@@ -35,7 +35,8 @@ type Room struct {
 	// Wajib diingat server: kalau role hanya mengandalkan ?invite= di URL, seorang
 	// viewer yang pindah halaman (query invite ikut hilang) akan naik jadi editor.
 	// Dilindungi mu yang sama dengan clients.
-	roles map[string]string
+	roles         map[string]string
+	roleUpdatedAt map[string]time.Time
 
 	// canvasStrokes - riwayat coretan aktif di room ini (maksimal 50 stroke terakhir).
 	// Memungkinkan late-joiner (peserta yang baru bergabung/rekonek) langsung
@@ -68,6 +69,7 @@ func NewRoom(id string, hub *Hub) *Room {
 		batchTicker:    time.NewTicker(50 * time.Millisecond),
 		stopCh:         make(chan struct{}),
 		roles:          make(map[string]string),
+		roleUpdatedAt:  make(map[string]time.Time),
 	}
 }
 
@@ -76,6 +78,13 @@ func (r *Room) RememberedRole(userID string) string {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	return r.roles[userID]
+}
+
+// RoleUpdatedAt - kapan terakhir kali owner mengubah role user ini secara eksplisit
+func (r *Room) RoleUpdatedAt(userID string) time.Time {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return r.roleUpdatedAt[userID]
 }
 
 // Run starts the room's message batching loop (cursor moves)

@@ -13,6 +13,7 @@ type InviteToken struct {
 	RoomID    string
 	Role      string // editor | viewer
 	CreatedBy string
+	CreatedAt time.Time
 	ExpiresAt time.Time
 }
 
@@ -36,12 +37,14 @@ func (s *InviteStore) Create(roomID, role, createdBy string, ttl time.Duration) 
 		ttl = 24 * time.Hour
 	}
 	token := randomToken(16)
+	now := time.Now()
 	inv := &InviteToken{
 		Token:     token,
 		RoomID:    roomID,
 		Role:      role,
 		CreatedBy: createdBy,
-		ExpiresAt: time.Now().Add(ttl),
+		CreatedAt: now,
+		ExpiresAt: now.Add(ttl),
 	}
 	s.mu.Lock()
 	s.byToken[token] = inv

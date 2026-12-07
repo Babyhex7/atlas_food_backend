@@ -444,26 +444,42 @@ func (h *Hub) broadcastToFollowers(roomID, leaderID string, message *Message) {
 
 // ResolveRoomRole menentukan role join dengan urutan prioritas:
 //
-//  1. invite token yang valid — niat eksplisit pemilik room
-//  2. role yang sudah pernah tercatat untuk user ini di room tsb
-//  3. room masih kosong → owner
-//  4. selain itu → viewer (fail-closed)
+//  1. owner room selalu tetap owner (tidak bisa turun karena klik link viewer)
+//  2. invite token yang valid DAN dibuat setelah perubahan role terakhir oleh owner
+//  3. role yang sudah pernah tercatat untuk user ini di room tsb
+//  4. room masih kosong → owner
+//  5. selain itu → viewer (fail-closed)
 //
-// Langkah 2 yang membuat viewer tetap viewer saat pindah halaman atau reconnect,
-// meski query ?invite= sudah tidak ada lagi di URL.
+// Langkah 2+3 mencegah viewer/peserta yang sudah diturunkan oleh owner naik
+// kembali jadi editor saat refresh dengan ?invite= lama, sekaligus menjaga
+// viewer tetap viewer saat pindah halaman tanpa ?invite=.
 func (h *Hub) ResolveRoomRole(roomID, userID, inviteToken string) string {
-	if inviteToken != "" {
-		if inv, ok := h.invites.Get(inviteToken); ok && inv.RoomID == roomID {
-			return inv.Role
-		}
-	}
 	h.mu.RLock()
 	room, exists := h.rooms[roomID]
 	h.mu.RUnlock()
+
+	var remembered string
+	var updatedAt time.Time
+	if exists {
+		remembered = room.RememberedRole(userID)
+		updatedAt = room.RoleUpdatedAt(userID)
+		if remembered == RoomRoleOwner {
+			return RoomRoleOwner
+		}
+	}
+
+	if inviteToken != "" {
+		if inv, ok := h.invites.Get(inviteToken); ok && inv.RoomID == roomID {
+			if updatedAt.IsZero() || inv.CreatedAt.After(updatedAt) {
+				return inv.Role
+			}
+		}
+	}
+
 	if !exists {
 		return RoomRoleOwner // akan di-set owner di register bila first
 	}
-	if remembered := room.RememberedRole(userID); remembered != "" {
+	if remembered != "" {
 		return remembered
 	}
 	if room.GetClientCount() == 0 {
@@ -511,13 +527,28 @@ func (h *Hub) UpdateUserRole(roomID, callerID, targetUserID, newRole string) err
 		return errors.New("room tidak ditemukan")
 	}
 
+	if callerID == targetUserID {
+		return errors.New("owner tidak dapat mengubah role dirinya sendiri")
+	}
+
 	// Hanya owner room yang boleh mengubah role peserta
 	if room.RememberedRole(callerID) != RoomRoleOwner {
 		return errors.New("hanya owner room yang bisa mengubah role peserta")
 	}
 
 	room.mu.Lock()
+	currentTargetRole := room.roles[targetUserID]
+	if currentTargetRole == "" {
+		room.mu.Unlock()
+		return errors.New("peserta tidak ditemukan di room ini")
+	}
+	if currentTargetRole == RoomRoleOwner {
+		room.mu.Unlock()
+		return errors.New("role owner tidak dapat diubah")
+	}
+
 	room.roles[targetUserID] = newRole
+	room.roleUpdatedAt[targetUserID] = time.Now()
 
 	// Update seluruh socket aktif milik targetUserID
 	var targetClients []*Client
