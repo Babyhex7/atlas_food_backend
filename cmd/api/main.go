@@ -54,6 +54,7 @@ func main() {
 		&food.AsServedSet{},
 		&food.AsServedImage{},
 		&submission.SurveySubmission{},
+		&submission.RecallDraft{},
 		&ai.AIResultLog{},
 		&annotation.FoodImage{},
 		&annotation.FoodArea{},

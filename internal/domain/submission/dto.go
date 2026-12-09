@@ -71,10 +71,16 @@ type AdditionalItem struct {
 	Unit        string  `json:"unit"`         // Satuan: g, ml, mg, buah, sdm
 }
 
-// MissingFoodData - data makanan yang tidak ada di DB
+// MissingFoodData - data makanan/minuman yang tidak ada di DB (dicatat manual).
+// Responden boleh memberi estimasi berat & kategori supaya peneliti punya
+// gambaran porsinya, walau item ini tidak punya nilai gizi.
 type MissingFoodData struct {
-	Name        string `json:"name" binding:"required"`
-	Description string `json:"description"`
+	Name          string  `json:"name" binding:"required"`
+	Description   string  `json:"description"`
+	FoodType      string  `json:"food_type,omitempty"`      // "food" | "drink"
+	EstimatedGram float64 `json:"estimated_gram,omitempty"` // estimasi berat (g) / volume (ml)
+	CategoryID    string  `json:"category_id,omitempty"`
+	CategoryName  string  `json:"category_name,omitempty"`
 }
 
 // SubmissionResponse - response setelah submit
@@ -96,6 +102,7 @@ type ListSubmissionResponse struct {
 	TotalCarbs      float64         `json:"total_carbs"`
 	TotalFat        float64         `json:"total_fat"`
 	MealsData       json.RawMessage `json:"meals_data,omitempty"`
+	EditedAt        *string         `json:"edited_at,omitempty"`
 }
 
 // SubmissionDetailResponse - detail submission untuk admin
@@ -108,6 +115,19 @@ type SubmissionDetailResponse struct {
 	MissingFoods    json.RawMessage `json:"missing_foods"`
 	DailyTotal      DailyTotal      `json:"daily_total"`
 	SubmittedAt     string          `json:"submitted_at"`
+	EditedAt        *string         `json:"edited_at,omitempty"`
+}
+
+// SaveDraftRequest - simpan draft recall (state wizard frontend, disimpan apa adanya)
+type SaveDraftRequest struct {
+	Data json.RawMessage `json:"data" binding:"required"`
+}
+
+// DraftResponse - draft recall milik user untuk satu survey
+type DraftResponse struct {
+	SurveyID  string          `json:"survey_id"`
+	Data      json.RawMessage `json:"data,omitempty"`
+	UpdatedAt string          `json:"updated_at"`
 }
 
 // BatchSyncRequest - DTO untuk batch submission dari offline queue

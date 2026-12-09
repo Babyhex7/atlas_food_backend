@@ -1,6 +1,9 @@
 package food
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 // TestSanitizeFulltextQuery - operator BOOLEAN MODE harus dibuang.
 //
@@ -62,5 +65,33 @@ func TestNormalizeSearchQuery(t *testing.T) {
 		if got := normalizeSearchQuery(c.in); got != c.want {
 			t.Errorf("normalizeSearchQuery(%q) = %q, mau %q", c.in, got, c.want)
 		}
+	}
+}
+
+// TestSearchRelevanceOrder - kata kunci lengkap harus menghasilkan peringkat
+// "sama persis" lebih dulu, dan placeholder harus sebanyak argumennya.
+func TestSearchRelevanceOrder(t *testing.T) {
+	sql, args := searchRelevanceOrder("  Nasi   Goreng ")
+	if sql == "" {
+		t.Fatal("ORDER BY kosong untuk kata kunci valid")
+	}
+	if got := strings.Count(sql, "?"); got != len(args) {
+		t.Fatalf("jumlah placeholder %d != jumlah argumen %d", got, len(args))
+	}
+	if args[0] != "nasi goreng" {
+		t.Errorf("argumen exact match = %v, mau %q", args[0], "nasi goreng")
+	}
+	if args[2] != "nasi goreng%" {
+		t.Errorf("argumen prefix = %v", args[2])
+	}
+
+	if sql, args := searchRelevanceOrder("   "); sql != "" || args != nil {
+		t.Errorf("kata kunci kosong harus menghasilkan ORDER BY kosong")
+	}
+
+	// Wildcard LIKE dari user tidak boleh bocor menjadi pola.
+	_, args = searchRelevanceOrder("50%")
+	if args[2] != `50\%%` {
+		t.Errorf("wildcard tidak di-escape: %v", args[2])
 	}
 }

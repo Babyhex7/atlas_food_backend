@@ -1,7 +1,10 @@
 package submission
 
 import (
+	"time"
+
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 // Repository - interface untuk operasi database submission
@@ -13,6 +16,13 @@ type Repository interface {
 	ListSubmissionsByUserID(userID, userEmail string, page, limit int) ([]SurveySubmission, int64, error)
 	GetSubmissionByIDAndUser(id, userID, userEmail string) (*SurveySubmission, error)
 	DeleteSubmission(id string) error
+	UpdateSubmission(submission *SurveySubmission) error
+
+	// Draft recall (satu per user + survey)
+	UpsertDraft(draft *RecallDraft) error
+	GetDraft(userID, surveyID string) (*RecallDraft, error)
+	ListDraftsByUser(userID string) ([]RecallDraft, error)
+	DeleteDraft(userID, surveyID string) error
 }
 
 type submissionRepository struct {
@@ -90,4 +100,59 @@ func (r *submissionRepository) GetSubmissionByIDAndUser(id, userID, userEmail st
 // DeleteSubmission - hapus submission
 func (r *submissionRepository) DeleteSubmission(id string) error {
 	return r.db.Where("id = ?", id).Delete(&SurveySubmission{}).Error
+}
+
+// UpdateSubmission - simpan perubahan isi recall yang diedit responden.
+// Kolom identitas (survey, participant, local_id, submitted_at) sengaja tidak
+// ikut ditulis supaya edit tidak bisa memindahkan laporan ke survey lain.
+func (r *submissionRepository) UpdateSubmission(submission *SurveySubmission) error {
+	return r.db.Model(&SurveySubmission{}).
+		Where("id = ?", submission.ID).
+		Updates(map[string]interface{}{
+			"meals_data":    submission.MealsData,
+			"missing_foods": submission.MissingFoods,
+			"total_energy":  submission.TotalEnergy,
+			"total_protein": submission.TotalProtein,
+			"total_carbs":   submission.TotalCarbs,
+			"total_fat":     submission.TotalFat,
+			"edited_at":     submission.EditedAt,
+		}).Error
+}
+
+// UpsertDraft - buat atau timpa draft milik (user, survey).
+func (r *submissionRepository) UpsertDraft(draft *RecallDraft) error {
+	now := time.Now()
+	draft.UpdatedAt = now
+	if draft.CreatedAt.IsZero() {
+		draft.CreatedAt = now
+	}
+	return r.db.Clauses(clause.OnConflict{
+		Columns:   []clause.Column{{Name: "user_id"}, {Name: "survey_id"}},
+		DoUpdates: clause.AssignmentColumns([]string{"data", "updated_at"}),
+	}).Create(draft).Error
+}
+
+// GetDraft - ambil draft milik user untuk satu survey.
+func (r *submissionRepository) GetDraft(userID, surveyID string) (*RecallDraft, error) {
+	var draft RecallDraft
+	err := r.db.Where("user_id = ? AND survey_id = ?", userID, surveyID).First(&draft).Error
+	if err != nil {
+		return nil, err
+	}
+	return &draft, nil
+}
+
+// ListDraftsByUser - semua draft milik user, tanpa isi data (cukup untuk penanda di daftar survey).
+func (r *submissionRepository) ListDraftsByUser(userID string) ([]RecallDraft, error) {
+	var drafts []RecallDraft
+	err := r.db.Select("id", "user_id", "survey_id", "created_at", "updated_at").
+		Where("user_id = ?", userID).
+		Order("updated_at DESC").
+		Find(&drafts).Error
+	return drafts, err
+}
+
+// DeleteDraft - hapus draft milik (user, survey). Tidak error bila draft tidak ada.
+func (r *submissionRepository) DeleteDraft(userID, surveyID string) error {
+	return r.db.Where("user_id = ? AND survey_id = ?", userID, surveyID).Delete(&RecallDraft{}).Error
 }

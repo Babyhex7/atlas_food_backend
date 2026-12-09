@@ -86,3 +86,39 @@ func TestCalculateTotalsIncludesAdditionals(t *testing.T) {
 		t.Errorf("DailyTotal.Fat = %v, want 15.3", req.DailyTotal.Fat)
 	}
 }
+
+func TestValidateRecallContent(t *testing.T) {
+	ok := SubmitSurveyRequest{MissingFoods: []MissingFoodData{{Name: "  Seblak  ", EstimatedGram: 200}}}
+	if err := validateRecallContent(&ok); err != nil {
+		t.Fatalf("item manual dengan estimasi valid ditolak: %v", err)
+	}
+	if ok.MissingFoods[0].Name != "Seblak" {
+		t.Errorf("nama item manual tidak di-trim: %q", ok.MissingFoods[0].Name)
+	}
+
+	bad := SubmitSurveyRequest{MissingFoods: []MissingFoodData{{Name: "Seblak", EstimatedGram: -5}}}
+	if err := validateRecallContent(&bad); err == nil {
+		t.Error("estimasi berat negatif harus ditolak")
+	}
+
+	noPortion := SubmitSurveyRequest{MealsData: []MealData{{Name: "Sarapan", Foods: []FoodData{{FoodID: "x", FoodName: "x"}}}}}
+	if err := validateRecallContent(&noPortion); err == nil {
+		t.Error("makanan tanpa porsi harus ditolak")
+	}
+}
+
+func TestDescribeMissingFood(t *testing.T) {
+	cases := []struct {
+		in   MissingFoodData
+		want string
+	}{
+		{MissingFoodData{Name: "Seblak"}, "Seblak"},
+		{MissingFoodData{Name: "Seblak", EstimatedGram: 250, CategoryName: "Aneka Mie"}, "Seblak (≈250 g, Aneka Mie)"},
+		{MissingFoodData{Name: "Es Kopi Aren", FoodType: "drink", EstimatedGram: 300}, "Es Kopi Aren (≈300 ml)"},
+	}
+	for _, c := range cases {
+		if got := describeMissingFood(c.in); got != c.want {
+			t.Errorf("describeMissingFood(%+v) = %q, mau %q", c.in, got, c.want)
+		}
+	}
+}

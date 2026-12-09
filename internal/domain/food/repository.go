@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 type Repository interface {
@@ -240,6 +241,7 @@ func (r *foodRepository) SearchFoods(query string, categoryID string, foodType s
 		}
 	}
 
+	q = orderBySearchRelevance(q, query)
 	err := q.Limit(limit).Find(&foods).Error
 	return foods, err
 }
@@ -492,6 +494,7 @@ func (r *foodRepository) SearchFoodsPublic(query string, foodType string, scope 
 		}
 	}
 
+	q = orderBySearchRelevance(q, query)
 	err := q.Limit(limit).Find(&foods).Error
 	return foods, err
 }
@@ -670,4 +673,16 @@ func (r *foodRepository) GetPrimaryImagesForFoods(foodIDs []string) (map[string]
 	}
 
 	return result, nil
+}
+
+// orderBySearchRelevance - pasang ORDER BY relevansi (lihat searchRelevanceOrder)
+// sebelum LIMIT, supaya baris paling cocok tidak terpotong.
+func orderBySearchRelevance(q *gorm.DB, query string) *gorm.DB {
+	// Peringkat memakai ejaan baku ("telor" -> "telur") supaya baris yang
+	// cocok lewat kamus sinonim tetap bisa menempati peringkat "sama persis".
+	sql, args := searchRelevanceOrder(normalizeSearchQuery(strings.TrimSpace(query)))
+	if sql == "" {
+		return q.Order("foods.name ASC")
+	}
+	return q.Order(clause.OrderBy{Expression: clause.Expr{SQL: sql, Vars: args, WithoutParentheses: true}})
 }

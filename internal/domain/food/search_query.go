@@ -98,3 +98,52 @@ func escapeLikePattern(raw string) string {
 	replacer := strings.NewReplacer(`\`, `\`, `%`, `\%`, `_`, `\_`)
 	return "%" + replacer.Replace(raw) + "%"
 }
+
+// searchRelevanceOrder - susun ekspresi ORDER BY agar hasil paling relevan
+// berada di atas.
+//
+// Regresi: mengetik lengkap "nasi goreng" tidak memunculkan Nasi Goreng di
+// rekomendasi. MATCH ... IN BOOLEAN MODE dengan `nasi* goreng*` bersifat OR —
+// semua makanan yang mengandung "nasi" ATAU "goreng" ikut cocok (puluhan baris
+// TKPI), dan karena query tidak punya ORDER BY lalu dipotong LIMIT 10, baris
+// yang persis bernama "Nasi Goreng" bisa saja tidak terambil.
+//
+// Urutan peringkat:
+//  0. nama / nama lokal persis sama dengan kata kunci
+//  1. nama diawali kata kunci
+//  2. nama / nama lokal mengandung kata kunci utuh sebagai frasa
+//  3. semua kata kunci muncul (urutan bebas)
+//  4. sisanya (cocok sebagian kata saja)
+//
+// lalu skor FULLTEXT tertinggi, lalu nama terpendek (yang paling "generik").
+// Mengembalikan SQL beserta argumennya; SQL kosong bila tidak ada kata kunci.
+func searchRelevanceOrder(raw string) (string, []interface{}) {
+	phrase := strings.ToLower(strings.Join(strings.Fields(raw), " "))
+	if phrase == "" {
+		return "", nil
+	}
+
+	escaped := strings.NewReplacer(`\`, `\`, `%`, `\%`, `_`, `\_`).Replace(phrase)
+	args := []interface{}{phrase, phrase, escaped + "%", "%" + escaped + "%", "%" + escaped + "%"}
+
+	words := strings.Fields(escaped)
+	allWords := make([]string, 0, len(words))
+	for _, w := range words {
+		allWords = append(allWords, "LOWER(foods.name) LIKE ?")
+		args = append(args, "%"+w+"%")
+	}
+
+	sql := "CASE" +
+		" WHEN LOWER(foods.name) = ? OR LOWER(COALESCE(foods.local_name, '')) = ? THEN 0" +
+		" WHEN LOWER(foods.name) LIKE ? THEN 1" +
+		" WHEN LOWER(foods.name) LIKE ? OR LOWER(COALESCE(foods.local_name, '')) LIKE ? THEN 2" +
+		" WHEN " + strings.Join(allWords, " AND ") + " THEN 3" +
+		" ELSE 4 END"
+
+	if match := sanitizeFulltextQuery(raw); match != "" {
+		sql += ", MATCH(foods.name, foods.local_name) AGAINST(? IN BOOLEAN MODE) DESC"
+		args = append(args, match)
+	}
+	sql += ", CHAR_LENGTH(foods.name) ASC, foods.name ASC"
+	return sql, args
+}
