@@ -95,6 +95,9 @@ type MissingFoodData struct {
 type SubmissionResponse struct {
 	SubmissionID string `json:"submission_id"`
 	Message      string `json:"message"`
+	// Total gizi hasil hitung server (termasuk bahan tambahan). Halaman hasil
+	// memakai angka ini agar sama dengan yang tersimpan di riwayat.
+	DailyTotal *DailyTotal `json:"daily_total,omitempty"`
 }
 
 // ListSubmissionResponse - DTO untuk list submission di admin

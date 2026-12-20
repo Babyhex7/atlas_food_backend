@@ -56,6 +56,12 @@ func (s *submissionService) SubmitSurvey(req SubmitSurveyRequest, userID string)
 			return &SubmissionResponse{
 				SubmissionID: existing.ID,
 				Message:      "Survey sudah pernah diterima (idempotent)",
+				DailyTotal: &DailyTotal{
+					Energy:  existing.TotalEnergy,
+					Protein: existing.TotalProtein,
+					Carbs:   existing.TotalCarbs,
+					Fat:     existing.TotalFat,
+				},
 			}, nil
 		}
 	}
@@ -147,6 +153,7 @@ func (s *submissionService) SubmitSurvey(req SubmitSurveyRequest, userID string)
 	return &SubmissionResponse{
 		SubmissionID: submission.ID,
 		Message:      "Survey berhasil dikirim, terima kasih!",
+		DailyTotal:   &req.DailyTotal,
 	}, nil
 }
 
@@ -659,6 +666,7 @@ func (s *submissionService) UpdateMySubmission(id string, req SubmitSurveyReques
 	return &SubmissionResponse{
 		SubmissionID: sub.ID,
 		Message:      "Hasil recall berhasil diperbarui",
+		DailyTotal:   &req.DailyTotal,
 	}, nil
 }
 
