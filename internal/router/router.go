@@ -1,7 +1,6 @@
 package router
 
 import (
-	"atlas_food/internal/infra/mailer"
 	"time"
 
 	"atlas_food/internal/config"
@@ -123,16 +122,10 @@ func Setup(db *gorm.DB, cfg *config.Config, hub *collab.Hub) *gin.Engine {
 			authGroup.POST("/login", authHandler.Login)
 			authGroup.POST("/refresh", authHandler.RefreshToken)
 
-			// Lupa password: rate limit lebih ketat (5/menit/IP) karena tiap request bisa memicu email.
-			resetHandler := auth.NewPasswordResetHandler(db, mailer.New(mailer.Config{
-				Host: cfg.SMTPHost, Port: cfg.SMTPPort, User: cfg.SMTPUser,
-				Password: cfg.SMTPPassword, From: cfg.SMTPFrom,
-				// Link reset hanya boleh tercetak di log saat mode non-produksi.
-				DevLogBody: !cfg.IsProduction(),
-			}), cfg.FrontendURL)
-			resetLimiter := middleware.RateLimiter(5, time.Minute)
-			authGroup.POST("/forgot-password", resetLimiter, resetHandler.ForgotPassword)
-			authGroup.POST("/reset-password", resetLimiter, resetHandler.ResetPassword)
+			// Lupa password: verifikasi email + tanggal lahir. Rate limit ketat (5/menit/IP),
+			// ditambah penguncian per email di handler karena tanggal lahir mudah ditebak.
+			resetHandler := auth.NewPasswordResetHandler(db)
+			authGroup.POST("/reset-password", middleware.RateLimiter(5, time.Minute), resetHandler.ResetPassword)
 			authGroup.GET("/me", middleware.JWTAuth(), authHandler.GetProfile)
 			authGroup.PATCH("/me", middleware.JWTAuth(), authHandler.UpdateProfile)
 			authGroup.PUT("/me/password", middleware.JWTAuth(), authHandler.ChangePassword)

@@ -55,7 +55,7 @@ func main() {
 		&food.AsServedImage{},
 		&submission.SurveySubmission{},
 		&submission.RecallDraft{},
-		&auth.PasswordResetToken{},
+		&auth.PasswordResetAttempt{},
 		&ai.AIResultLog{},
 		&annotation.FoodImage{},
 		&annotation.FoodArea{},

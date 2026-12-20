@@ -2,7 +2,7 @@
 -- Created at: 2026-12-20
 -- Purpose:
 --   1. foods.is_beverage        : penanda minuman untuk kotak "Tambah Minuman" di recall.
---   2. password_reset_tokens    : token sekali pakai (hash SHA-256) untuk fitur lupa kata sandi.
+--   2. password_reset_attempts  : hitungan tebakan gagal per email untuk fitur lupa kata sandi.
 --   3. data_revisions           : catatan revisi data yang sudah dijalankan.
 -- Catatan: AutoMigrate + bootstrap.ApplyDataRevisions di cmd/api/main.go menjalankan
 -- struktur DAN perubahan data ini otomatis saat startup (sekali per database):
@@ -17,15 +17,11 @@ ALTER TABLE foods
   ADD COLUMN is_beverage TINYINT(1) NOT NULL DEFAULT 0 COMMENT 'Item dikonsumsi sebagai minuman';
 CREATE INDEX idx_foods_is_beverage ON foods(is_beverage);
 
-CREATE TABLE IF NOT EXISTS password_reset_tokens (
-    id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
-    user_id CHAR(36) NOT NULL,
-    token_hash CHAR(64) NOT NULL,
-    expires_at DATETIME(3) NOT NULL,
-    used_at DATETIME(3) NULL,
-    created_at DATETIME(3) NULL,
-    UNIQUE KEY idx_password_reset_tokens_token_hash (token_hash),
-    INDEX idx_password_reset_tokens_user_id (user_id)
+CREATE TABLE IF NOT EXISTS password_reset_attempts (
+    email VARCHAR(255) PRIMARY KEY,
+    failed_count INT NOT NULL DEFAULT 0,
+    locked_until DATETIME(3) NULL,
+    updated_at DATETIME(3) NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE IF NOT EXISTS data_revisions (
