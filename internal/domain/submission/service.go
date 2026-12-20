@@ -742,6 +742,14 @@ func describeMissingFood(mf MissingFoodData) string {
 	if strings.TrimSpace(mf.CategoryName) != "" {
 		details = append(details, strings.TrimSpace(mf.CategoryName))
 	}
+	// Sertakan acuan foto setara agar peneliti tahu dasar estimasi porsinya.
+	if strings.TrimSpace(mf.EquivalentFoodName) != "" {
+		ref := "setara " + strings.TrimSpace(mf.EquivalentFoodName)
+		if strings.TrimSpace(mf.PortionLabel) != "" {
+			ref += " porsi " + strings.TrimSpace(mf.PortionLabel)
+		}
+		details = append(details, ref)
+	}
 	if len(details) == 0 {
 		return mf.Name
 	}

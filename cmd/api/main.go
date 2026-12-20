@@ -55,6 +55,7 @@ func main() {
 		&food.AsServedImage{},
 		&submission.SurveySubmission{},
 		&submission.RecallDraft{},
+		&auth.PasswordResetToken{},
 		&ai.AIResultLog{},
 		&annotation.FoodImage{},
 		&annotation.FoodArea{},
@@ -73,6 +74,12 @@ func main() {
 	// Seed data awal untuk development
 	if err := bootstrap.SeedInitialData(db, cfg); err != nil {
 		log.Fatalf("Gagal seed data awal: %v", err)
+	}
+
+	// Revisi data sekali-jalan (kategori atlas, flag minuman, dst.) setelah seed,
+	// supaya DB baru maupun DB produksi lama sampai di kondisi data yang sama.
+	if err := bootstrap.ApplyDataRevisions(db); err != nil {
+		log.Fatalf("Gagal menerapkan revisi data: %v", err)
 	}
 
 	// Initialize WebSocket Hub for real-time collaboration

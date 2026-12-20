@@ -115,6 +115,8 @@ func TestDescribeMissingFood(t *testing.T) {
 		{MissingFoodData{Name: "Seblak"}, "Seblak"},
 		{MissingFoodData{Name: "Seblak", EstimatedGram: 250, CategoryName: "Aneka Mie"}, "Seblak (≈250 g, Aneka Mie)"},
 		{MissingFoodData{Name: "Es Kopi Aren", FoodType: "drink", EstimatedGram: 300}, "Es Kopi Aren (≈300 ml)"},
+		// Estimasi lewat foto makanan setara (Step 3) ikut tercatat di ekspor.
+		{MissingFoodData{Name: "Nasi Liwet", EstimatedGram: 150, EquivalentFoodName: "Nasi", PortionLabel: "C"}, "Nasi Liwet (≈150 g, setara Nasi porsi C)"},
 	}
 	for _, c := range cases {
 		if got := describeMissingFood(c.in); got != c.want {

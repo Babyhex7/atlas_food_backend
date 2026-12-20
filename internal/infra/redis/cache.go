@@ -98,12 +98,12 @@ func (cs *CacheService) InvalidateFoodCaches(ctx context.Context, foodID string,
 		defer cancel()
 
 		if foodID != "" {
-			cs.client.Del(ctxTimeout, fmt.Sprintf("atlas:prod:cache:foods:detail:%s", foodID))
+			cs.client.Del(ctxTimeout, FoodDetailCacheKey(foodID))
 		}
 		if categoryCode != "" {
-			cs.client.DelPattern(ctxTimeout, fmt.Sprintf("atlas:prod:cache:categories:%s:foods:*", categoryCode))
+			cs.client.DelPattern(ctxTimeout, fmt.Sprintf("atlas:prod:cache:categories:*:%s:foods:*", categoryCode))
 		}
-		cs.client.Del(ctxTimeout, "atlas:prod:cache:categories:all")
+		cs.client.Del(ctxTimeout, CategoriesAllCacheKey)
 		cs.client.DelPattern(ctxTimeout, "atlas:prod:cache:foods:search:*")
 	}()
 }
@@ -117,7 +117,7 @@ func (cs *CacheService) InvalidateCategoryCaches(ctx context.Context) {
 		ctxTimeout, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 
-		cs.client.Del(ctxTimeout, "atlas:prod:cache:categories:all")
+		cs.client.Del(ctxTimeout, CategoriesAllCacheKey)
 		cs.client.DelPattern(ctxTimeout, "atlas:prod:cache:categories:*:foods:*")
 	}()
 }
@@ -132,8 +132,25 @@ func convertValue(src interface{}, dest interface{}) error {
 }
 
 // GenerateSearchCacheKey builds a consistent MD5 hash cache key for search queries
+// Key cache dipusatkan di sini supaya handler (penulis) dan fungsi invalidasi
+// (penghapus) selalu memakai format yang sama; sebelumnya keduanya bisa beda versi
+// sehingga invalidasi diam-diam tidak menghapus apa pun.
+// Versi dinaikkan saat revisi data review 2026-12 (nama kategori, porsi pempek/cuko).
+const CategoriesAllCacheKey = "atlas:prod:cache:categories:all:v2"
+
+// FoodDetailCacheKey - key cache detail makanan + foto porsi.
+func FoodDetailCacheKey(foodID string) string {
+	return fmt.Sprintf("atlas:prod:cache:foods:detail:v2:%s", foodID)
+}
+
+// CategoryFoodsCacheKey - key cache daftar makanan per kategori.
+func CategoryFoodsCacheKey(categoryCode string, limit int) string {
+	return fmt.Sprintf("atlas:prod:cache:categories:v3:%s:foods:%d", categoryCode, limit)
+}
+
 func GenerateSearchCacheKey(query string, foodType string, scope string, limit int) string {
 	raw := fmt.Sprintf("q=%s&type=%s&scope=%s&limit=%d", query, foodType, scope, limit)
 	hash := md5.Sum([]byte(raw))
-	return fmt.Sprintf("atlas:prod:cache:foods:search:v2:%s", hex.EncodeToString(hash[:]))
+	// v3: filter minuman pindah ke flag is_beverage (review 2026-12); hasil v2 basi.
+	return fmt.Sprintf("atlas:prod:cache:foods:search:v3:%s", hex.EncodeToString(hash[:]))
 }

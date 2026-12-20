@@ -69,6 +69,9 @@ type AdditionalItem struct {
 	Amount      string  `json:"amount"`       // Display string, e.g. "3g", "10ml"
 	AmountValue float64 `json:"amount_value"` // Nilai numerik untuk kalkulasi
 	Unit        string  `json:"unit"`         // Satuan: g, ml, mg, buah, sdm
+	// Label foto porsi atlas bila takaran dipilih dari foto (Step 4); disimpan agar
+	// saat laporan diedit ulang, responden melihat dasar takarannya.
+	PortionLabel string `json:"portion_label,omitempty"`
 }
 
 // MissingFoodData - data makanan/minuman yang tidak ada di DB (dicatat manual).
@@ -81,6 +84,11 @@ type MissingFoodData struct {
 	EstimatedGram float64 `json:"estimated_gram,omitempty"` // estimasi berat (g) / volume (ml)
 	CategoryID    string  `json:"category_id,omitempty"`
 	CategoryName  string  `json:"category_name,omitempty"`
+	// Estimasi porsi di Step 3: responden boleh meminjam foto porsi dari makanan
+	// yang setara di database (mis. "nasi liwet" memakai foto "nasi putih").
+	EquivalentFoodID   string `json:"equivalent_food_id,omitempty"`
+	EquivalentFoodName string `json:"equivalent_food_name,omitempty"`
+	PortionLabel       string `json:"portion_label,omitempty"`
 }
 
 // SubmissionResponse - response setelah submit

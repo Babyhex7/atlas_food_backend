@@ -2,7 +2,6 @@ package food
 
 import (
 	"context"
-	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
@@ -18,11 +17,14 @@ type PublicHandler struct {
 	repo Repository
 }
 
-// resolveFoodType menurunkan jenis item ("food" | "drink") dari kategorinya.
-// Sumber kebenarannya sama dengan filter di SearchFoods/SearchFoodsPublic:
-// kategori dengan code 'drinks' dianggap minuman, sisanya makanan.
-func resolveFoodType(category *Category) string {
-	if category != nil && strings.EqualFold(category.Code, "drinks") {
+// resolveFoodType menurunkan jenis item ("food" | "drink").
+// Sumber kebenarannya sama dengan filter pencarian (applyFoodTypeFilter):
+// flag is_beverage, dengan kategori lama 'drinks' tetap dihormati demi data lama.
+func resolveFoodType(food *Food) string {
+	if food == nil {
+		return "food"
+	}
+	if food.IsBeverage || (food.Category != nil && strings.EqualFold(food.Category.Code, "drinks")) {
 		return "drink"
 	}
 	return "food"
@@ -81,7 +83,7 @@ func (h *PublicHandler) SearchFoods(c *gin.Context) {
 				Name:         food.Name,
 				LocalName:    food.LocalName,
 				PhotoType:    food.PhotoType,
-				FoodType:     resolveFoodType(food.Category),
+				FoodType:     resolveFoodType(&food),
 				ImageURL:     imageMap[food.ID],
 				ThumbnailURL: imageMap[food.ID],
 			}
@@ -204,7 +206,7 @@ func titleCase(s string) string {
 func (h *PublicHandler) GetFoodDetail(c *gin.Context) {
 	foodID := c.Param("id")
 
-	cacheKey := fmt.Sprintf("atlas:prod:cache:foods:detail:%s", foodID)
+	cacheKey := redisInfra.FoodDetailCacheKey(foodID)
 	cacheService := redisInfra.GetCacheService()
 
 	var response FoodResponse
@@ -348,7 +350,7 @@ func (h *PublicHandler) GetFoodDetail(c *gin.Context) {
 }
 
 func (h *PublicHandler) GetCategories(c *gin.Context) {
-	cacheKey := "atlas:prod:cache:categories:all"
+	cacheKey := redisInfra.CategoriesAllCacheKey
 	cacheService := redisInfra.GetCacheService()
 
 	var results []CategoryInfo
@@ -405,7 +407,7 @@ func (h *PublicHandler) GetFoodsByCategory(c *gin.Context) {
 		}
 	}
 
-	cacheKey := fmt.Sprintf("atlas:prod:cache:categories:v2:%s:foods:%d", categoryCode, limit)
+	cacheKey := redisInfra.CategoryFoodsCacheKey(categoryCode, limit)
 	cacheService := redisInfra.GetCacheService()
 
 	var results []SearchFoodResponse
@@ -430,7 +432,7 @@ func (h *PublicHandler) GetFoodsByCategory(c *gin.Context) {
 				Name:         food.Name,
 				LocalName:    food.LocalName,
 				PhotoType:    food.PhotoType,
-				FoodType:     resolveFoodType(food.Category),
+				FoodType:     resolveFoodType(&food),
 				ImageURL:     imageMap[food.ID],
 				ThumbnailURL: imageMap[food.ID],
 			}

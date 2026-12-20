@@ -31,6 +31,10 @@ type Food struct {
 	Category    *Category `gorm:"foreignKey:CategoryID" json:"category,omitempty"`
 	IsActive      bool      `gorm:"default:true" json:"is_active"`
 	IsAiGenerated bool      `gorm:"default:false" json:"is_ai_generated"`
+	// IsBeverage menandai item minuman. Kategori atlas cetak tidak punya kategori
+	// "minuman" tersendiri (susu cair ada di AMK, kopi bubuk di GK), jadi jenis
+	// food/drink tidak bisa diturunkan dari kategori; perlu flag per item.
+	IsBeverage    bool      `gorm:"default:false;index" json:"is_beverage"`
 	CreatedAt     time.Time `json:"created_at"`
 }
 

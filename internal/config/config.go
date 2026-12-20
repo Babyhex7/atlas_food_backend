@@ -52,6 +52,14 @@ type Config struct {
 	// Frontend (dipakai untuk generate link survey yang dibagikan ke responden)
 	FrontendURL string
 
+	// SMTP untuk email reset password. Kosong = link reset hanya dicatat di log
+	// server (mode pengembangan), supaya fitur tetap bisa diuji tanpa akun email.
+	SMTPHost     string
+	SMTPPort     string
+	SMTPUser     string
+	SMTPPassword string
+	SMTPFrom     string
+
 	// Upload
 	UploadPath    string
 	MaxUploadSize int64
@@ -120,6 +128,13 @@ func load() *Config {
 
 		// Frontend config
 		FrontendURL: getEnv("FRONTEND_URL", "http://localhost:3000"),
+
+		// SMTP config (reset password)
+		SMTPHost:     getEnv("SMTP_HOST", ""),
+		SMTPPort:     getEnv("SMTP_PORT", "587"),
+		SMTPUser:     getEnv("SMTP_USER", ""),
+		SMTPPassword: getEnv("SMTP_PASSWORD", ""),
+		SMTPFrom:     getEnv("SMTP_FROM", getEnv("SMTP_USER", "")),
 
 		// Groq AI config
 		GroqAPIKey:      getEnv("GROQ_API_KEY", ""),

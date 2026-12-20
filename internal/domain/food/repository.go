@@ -190,6 +190,21 @@ func (r *foodRepository) DeleteFood(id string) error {
 	return r.db.Where("id = ?", id).Delete(&Food{}).Error
 }
 
+// applyFoodTypeFilter membatasi hasil ke makanan atau minuman.
+// Minuman = flag foods.is_beverage (atau kategori lama 'drinks'). Makanan = sisanya,
+// tanpa alat makan (AH) karena alat ukur rumah tangga bukan item yang dikonsumsi.
+// Query wajib sudah LEFT JOIN categories c.
+func applyFoodTypeFilter(q *gorm.DB, foodType string) *gorm.DB {
+	switch strings.ToLower(strings.TrimSpace(foodType)) {
+	case "drink":
+		return q.Where("(foods.is_beverage = ? OR c.code = ?)", true, "drinks")
+	case "food":
+		return q.Where("foods.is_beverage = ?", false).
+			Where("(c.code IS NULL OR c.code NOT IN ('drinks', 'AH'))")
+	}
+	return q
+}
+
 // SearchFoods - cari makanan aktif dengan FULLTEXT (MATCH ... AGAINST) plus fallback LIKE pada nama/nama lokal/kode.
 // Bisa dipersempit per kategori atau per tipe (food/drink)
 func (r *foodRepository) SearchFoods(query string, categoryID string, foodType string, limit int) ([]Food, error) {
@@ -203,14 +218,9 @@ func (r *foodRepository) SearchFoods(query string, categoryID string, foodType s
 	// Filter berdasarkan categoryID jika disediakan (lebih spesifik)
 	if categoryID != "" {
 		q = q.Where("foods.category_id = ?", categoryID)
-	} else if foodType != "" {
-		// Filter berdasarkan food type: drink = category code 'drinks', food = bukan 'drinks'
-		switch strings.ToLower(foodType) {
-		case "drink":
-			q = q.Where("c.code = ?", "drinks")
-		case "food":
-			q = q.Where("(c.code IS NULL OR c.code != ?)", "drinks")
-		}
+	} else {
+		// Aturan food/drink sama persis dengan pencarian publik (flag is_beverage).
+		q = applyFoodTypeFilter(q, foodType)
 	}
 
 	trimmed := strings.TrimSpace(query)
@@ -440,7 +450,7 @@ func (r *foodRepository) GetFoodWithPortionPhotos(foodID string) (*Food, []AsSer
 // Optimized: Single query with Preload, no N+1
 //
 // foodType: "food" | "drink" | "" (kosong = semua). Filter mengikuti aturan yang
-// sama dengan SearchFoods (authenticated): drink = kategori 'drinks'.
+// sama dengan SearchFoods (authenticated): drink = flag is_beverage (lihat applyFoodTypeFilter).
 //
 // scope: "additional" | "" (jika "additional", mengecualikan makanan pokok, siap saji berat, alat ukur)
 func (r *foodRepository) SearchFoodsPublic(query string, foodType string, scope string, limit int) ([]Food, error) {
@@ -455,14 +465,10 @@ func (r *foodRepository) SearchFoodsPublic(query string, foodType string, scope 
 					Joins("LEFT JOIN categories c ON c.id = foods.category_id").
 					Where("foods.is_active = ?", true)
 
-	switch strings.ToLower(strings.TrimSpace(foodType)) {
-	case "drink":
-		q = q.Where("c.code = ?", "drinks")
-	case "food":
-		q = q.Where("(c.code IS NULL OR c.code != ?)", "drinks")
-	}
+	q = applyFoodTypeFilter(q, foodType)
 
-	// Filter scope=additional: mengecualikan makanan pokok & menu utama berat (MP, AK, AMK) serta alat makan (AH)
+	// Filter scope=additional: mengecualikan makanan pokok & menu utama berat (MP, AK, AMK),
+	// alat makan (AH), dan minuman (kecuali dipilih eksplisit lewat foodType).
 	if strings.EqualFold(strings.TrimSpace(scope), "additional") {
 		q = q.Where("(c.code IS NULL OR c.code NOT IN ('MP', 'AK', 'AMK', 'AH', 'drinks'))")
 	}

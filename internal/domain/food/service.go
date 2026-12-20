@@ -361,7 +361,7 @@ func (s *foodService) SearchFoods(query string, categoryID string, foodType stri
 			Name:      f.Name,
 			LocalName: f.LocalName,
 			PhotoType: f.PhotoType,
-			FoodType:  resolveFoodType(f.Category),
+			FoodType:  resolveFoodType(&f),
 			Category:  categoryInfo,
 		}
 	}
@@ -409,7 +409,7 @@ func mapAssociatedFoodToResponse(af AssociatedFood) AssociatedFoodItemResponse {
 			Name:      af.AssociatedFood.Name,
 			LocalName: af.AssociatedFood.LocalName,
 			PhotoType: af.AssociatedFood.PhotoType,
-			FoodType:  resolveFoodType(af.AssociatedFood.Category),
+			FoodType:  resolveFoodType(&af.AssociatedFood),
 		}
 		if af.AssociatedFood.Category != nil {
 			foodResp.Category = &CategoryInfo{
