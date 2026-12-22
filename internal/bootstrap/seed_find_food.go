@@ -12,13 +12,13 @@ import (
 
 // AtlasFoodItem represents the structure from Atlas_Makananku_FINAL.json
 type AtlasFoodItem struct {
-	Kode      string `json:"kode"`
-	Kategori  string `json:"kategori"`
-	NamaID    string `json:"nama_id"`
-	NamaEN    string `json:"nama_en"`
-	TipeFoto  string `json:"tipe_foto"`
+	Kode       string  `json:"kode"`
+	Kategori   string  `json:"kategori"`
+	NamaID     string  `json:"nama_id"`
+	NamaEN     string  `json:"nama_en"`
+	TipeFoto   string  `json:"tipe_foto"`
 	Keterangan *string `json:"keterangan"`
-	Porsi     []struct {
+	Porsi      []struct {
 		LabelUkuran string  `json:"label_ukuran"`
 		Nilai       float64 `json:"nilai"`
 		Satuan      string  `json:"satuan"`
@@ -117,30 +117,37 @@ func CleanFoodData(db *gorm.DB) error {
 	})
 }
 
-// seedCategories - isi 13 kategori Atlas Makananku (MP, LH, LN, ...); kategori yang sudah ada dilewati
-func seedCategories(tx *gorm.DB) error {
-	categories := []map[string]interface{}{
-		{"code": "MP", "name": "Makanan Pokok", "icon": "🍚", "display_order": 1},
-		{"code": "LH", "name": "Lauk Hewani", "icon": "🍗", "display_order": 2},
-		{"code": "LN", "name": "Lauk Nabati", "icon": "🥜", "display_order": 3},
-		{"code": "AS", "name": "Aneka Sayur", "icon": "🥗", "display_order": 4},
-		{"code": "AB", "name": "Aneka Buah", "icon": "🍎", "display_order": 5},
-		{"code": "AP", "name": "Aneka Produk", "icon": "🥛", "display_order": 6},
-		{"code": "AMK", "name": "Aneka Minuman Keras", "icon": "🥤", "display_order": 7},
-		{"code": "KK", "name": "Kue Kering", "icon": "🍪", "display_order": 8},
-		{"code": "ABK", "name": "Aneka Bumbu Kering", "icon": "🧂", "display_order": 9},
-		{"code": "AK", "name": "Aneka Kue", "icon": "🧁", "display_order": 10},
-		{"code": "MDL", "name": "Makanan Daerah Lokal", "icon": "🍲", "display_order": 11},
-		{"code": "GK", "name": "Gula & Kembang", "icon": "🍬", "display_order": 12},
-		{"code": "AH", "name": "Aneka Hasil", "icon": "🥫", "display_order": 13},
-	}
+// atlasCategoryIcons - ikon emoji per kode kategori; nama dan urutan selalu
+// diambil dari atlasCategories di data_revisions.go sebagai satu sumber kebenaran.
+var atlasCategoryIcons = map[string]string{
+	"MP":  "🍚",
+	"LH":  "🍗",
+	"LN":  "🥜",
+	"AS":  "🥗",
+	"AB":  "🍎",
+	"AP":  "🥛",
+	"AMK": "🥤",
+	"KK":  "🍪",
+	"ABK": "🧂",
+	"AK":  "🧁",
+	"MDL": "🍲",
+	"GK":  "🍬",
+	"AH":  "🥫",
+}
 
-	for _, cat := range categories {
-		// Check if exists
+// seedCategories - isi 13 kategori Atlas Makananku dari atlasCategories; kategori yang sudah ada dilewati
+func seedCategories(tx *gorm.DB) error {
+	for _, cat := range atlasCategories {
 		var count int64
-		tx.Table("categories").Where("code = ?", cat["code"]).Count(&count)
+		tx.Table("categories").Where("code = ?", cat.Code).Count(&count)
 		if count == 0 {
-			if err := tx.Table("categories").Create(cat).Error; err != nil {
+			record := map[string]interface{}{
+				"code":          cat.Code,
+				"name":          cat.Name,
+				"icon":          atlasCategoryIcons[cat.Code],
+				"display_order": cat.Order,
+			}
+			if err := tx.Table("categories").Create(record).Error; err != nil {
 				return err
 			}
 		}

@@ -44,8 +44,8 @@ func main() {
 	// Get JSON file path
 	jsonFilePath := os.Getenv("ATLAS_JSON_PATH")
 	if jsonFilePath == "" {
-		// Default to project root
-		jsonFilePath = filepath.Join(".", "Atlas_Makananku_FINAL.json")
+		// Default to dataset path inside data/tkpi
+		jsonFilePath = filepath.Join("data", "tkpi", "Atlas_Makananku_FINAL.json")
 	}
 
 	// Check if file exists
