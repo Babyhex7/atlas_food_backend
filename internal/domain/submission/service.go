@@ -393,6 +393,22 @@ func (s *submissionService) calculateTotals(req *SubmitSurveyRequest) error {
 		dailyFat += mealFat
 	}
 
+	// Hitung nutrisi item manual (missing_foods) yang meminjam makanan acuan dari database
+	for i := range req.MissingFoods {
+		mf := &req.MissingFoods[i]
+		if mf.EquivalentFoodID == "" || mf.EstimatedGram <= 0 {
+			continue
+		}
+		me, mp, mc, mfFat, mfErr := s.calculateNutrientsByFoodID(mf.EquivalentFoodID, mf.EstimatedGram)
+		if mfErr != nil {
+			continue
+		}
+		dailyEnergy += me
+		dailyProtein += mp
+		dailyCarbs += mc
+		dailyFat += mfFat
+	}
+
 	// Update daily totals
 	req.DailyTotal = DailyTotal{
 		Energy:  dailyEnergy,
