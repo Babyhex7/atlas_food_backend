@@ -3,7 +3,10 @@ package bootstrap
 import (
 	"errors"
 	"fmt"
+	"io"
 	"log"
+	"os"
+	"path/filepath"
 	"time"
 
 	"atlas_food/internal/domain/food"
@@ -73,11 +76,52 @@ var dataRevisions = []dataRevision{
 	{ID: "2026-12-review-02-beverages", Run: reviseBeverageFlags},
 	{ID: "2026-12-review-03-air-putih", Run: reviseAddAirPutih},
 	{ID: "2026-12-review-04-pempek-cuko", Run: reviseSplitPempekCuko},
+	{ID: "2026-12-review-05-pempek-cuko-images", Run: revisePempekCukoImages},
+}
+
+// syncBundledAtlasAssets menyalin aset foto revisi yang disimpan di data/assets/atlas
+// ke ./uploads/atlas jika belum ada di disk, agar foto hasil potong (mis. Cuko ABK-16
+// dan Pempek AP-32) selalu tersedia saat server dijalankan di environment baru.
+func syncBundledAtlasAssets() {
+	srcRoot := filepath.Join("data", "assets", "atlas")
+	dstRoot := filepath.Join("uploads", "atlas")
+	if _, err := os.Stat(srcRoot); err != nil {
+		return
+	}
+	_ = filepath.Walk(srcRoot, func(path string, info os.FileInfo, err error) error {
+		if err != nil || info.IsDir() {
+			return nil
+		}
+		rel, err := filepath.Rel(srcRoot, path)
+		if err != nil {
+			return nil
+		}
+		dst := filepath.Join(dstRoot, rel)
+		if _, err := os.Stat(dst); err == nil {
+			return nil
+		}
+		if err := os.MkdirAll(filepath.Dir(dst), 0755); err != nil {
+			return nil
+		}
+		in, err := os.Open(path)
+		if err != nil {
+			return nil
+		}
+		defer in.Close()
+		out, err := os.Create(dst)
+		if err != nil {
+			return nil
+		}
+		defer out.Close()
+		_, _ = io.Copy(out, in)
+		return nil
+	})
 }
 
 // ApplyDataRevisions menjalankan revisi data yang belum pernah diterapkan, masing-masing
 // dalam transaksi sendiri. Gagal satu = berhenti (fail-closed) agar tidak setengah jadi.
 func ApplyDataRevisions(db *gorm.DB) error {
+	syncBundledAtlasAssets()
 	if err := db.AutoMigrate(&dataRevisionLog{}); err != nil {
 		return fmt.Errorf("migrasi tabel data_revisions: %w", err)
 	}
@@ -324,5 +368,153 @@ func reviseSplitPempekCuko(tx *gorm.DB) error {
 	} else if !errors.Is(err, gorm.ErrRecordNotFound) {
 		return err
 	}
+	return nil
+}
+
+// revisePempekCukoImages memastikan foto Cuko Pempek (ABK-16) menggunakan gambar hasil
+// potong per porsi (F: 25g, G: 40g, H: 50g, I: 100g) di kategori Bumbu dan Kondimen (ABK),
+// serta foto Pempek (AP-32) hanya menampilkan porsi pempek (A–E) tanpa gambar cuko.
+func revisePempekCukoImages(tx *gorm.DB) error {
+	var abk food.Category
+	if err := tx.Where("code = ?", "ABK").First(&abk).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil
+		}
+		return err
+	}
+
+	// 1. Pastikan item Cuko Pempek (ABK-16) ada dan berada di kategori ABK dengan tipe series.
+	var cuko food.Food
+	if err := tx.Where("code = ?", "ABK-16").First(&cuko).Error; errors.Is(err, gorm.ErrRecordNotFound) {
+		cuko = food.Food{
+			Code:        "ABK-16",
+			Name:        "Cuko Pempek",
+			LocalName:   "Pempek Vinegar Sauce",
+			Description: "Kuah cuko pendamping pempek, diukur per cup kecil.",
+			PhotoType:   "series",
+			CategoryID:  &abk.ID,
+			IsActive:    true,
+		}
+		if err := tx.Create(&cuko).Error; err != nil {
+			return err
+		}
+		if err := tx.Where("code = ?", cuko.Code).First(&cuko).Error; err != nil {
+			return err
+		}
+	} else if err != nil {
+		return err
+	} else {
+		if err := tx.Model(&food.Food{}).Where("id = ?", cuko.ID).Updates(map[string]interface{}{
+			"category_id": abk.ID,
+			"photo_type":  "series",
+			"is_active":   true,
+		}).Error; err != nil {
+			return err
+		}
+	}
+
+	// 2. Pastikan SET-ABK-16 dan 4 foto potongan cuko (F, G, H, I) terpasang dengan URL baru.
+	cukoSet := food.AsServedSet{
+		Code:        "SET-ABK-16",
+		Name:        "Cuko Pempek Portion Set",
+		Description: "Porsi cuko pempek hasil potong (F–I) pada kelompok Bumbu dan Kondimen",
+		FoodID:      &cuko.ID,
+		Category:    "ABK",
+	}
+	if err := tx.Where("code = ?", cukoSet.Code).FirstOrCreate(&cukoSet).Error; err != nil {
+		return err
+	}
+	if err := tx.Where("code = ?", cukoSet.Code).First(&cukoSet).Error; err != nil {
+		return err
+	}
+
+	cukoPortions := []struct {
+		Label  string
+		Weight float64
+		Order  int
+	}{
+		{"F", 25, 1},
+		{"G", 40, 2},
+		{"H", 50, 3},
+		{"I", 100, 4},
+	}
+	for _, p := range cukoPortions {
+		imgURL := fmt.Sprintf("/uploads/atlas/ABK/ABK-16_%s.jpg", p.Label)
+		desc := fmt.Sprintf("Porsi %s - %.0fg cuko", p.Label, p.Weight)
+		var existing food.AsServedImage
+		err := tx.Where("set_id = ? AND label = ?", cukoSet.ID, p.Label).First(&existing).Error
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			if err := tx.Create(&food.AsServedImage{
+				SetID:        cukoSet.ID,
+				Label:        p.Label,
+				ImageURL:     imgURL,
+				ThumbnailURL: imgURL,
+				WeightGram:   p.Weight,
+				Description:  desc,
+				DisplayOrder: p.Order,
+			}).Error; err != nil {
+				return err
+			}
+		} else if err != nil {
+			return err
+		} else {
+			if err := tx.Model(&food.AsServedImage{}).Where("id = ?", existing.ID).Updates(map[string]interface{}{
+				"image_url":     imgURL,
+				"thumbnail_url": imgURL,
+				"weight_gram":   p.Weight,
+				"description":   desc,
+				"display_order": p.Order,
+			}).Error; err != nil {
+				return err
+			}
+		}
+	}
+
+	// 3. Perbarui Pempek (AP-32) agar hanya memuat porsi pempek (A–E) dengan foto pempek saja.
+	var pempek food.Food
+	if err := tx.Where("code = ?", "AP-32").First(&pempek).Error; err == nil {
+		if err := tx.Model(&food.Food{}).Where("id = ?", pempek.ID).Updates(map[string]interface{}{
+			"photo_type": "series",
+		}).Error; err != nil {
+			return err
+		}
+
+		var pempekSet food.AsServedSet
+		if err := tx.Where("code = ?", "SET-AP-32").First(&pempekSet).Error; err == nil {
+			// Bersihkan label cuko jika masih tersisa di set pempek.
+			if err := tx.Where("set_id = ? AND label IN ?", pempekSet.ID, []string{"F", "G", "H", "I"}).
+				Delete(&food.AsServedImage{}).Error; err != nil {
+				return err
+			}
+			for _, label := range []string{"A", "B", "C", "D", "E"} {
+				imgURL := fmt.Sprintf("/uploads/atlas/AP/AP-32_%s.jpg", label)
+				if err := tx.Model(&food.AsServedImage{}).
+					Where("set_id = ? AND label = ?", pempekSet.ID, label).
+					Updates(map[string]interface{}{
+						"image_url":     imgURL,
+						"thumbnail_url": imgURL,
+					}).Error; err != nil {
+					return err
+				}
+			}
+		}
+
+		// Pastikan Pempek tetap menyarankan Cuko Pempek sebagai bahan tambahan.
+		var linked int64
+		if err := tx.Model(&food.AssociatedFood{}).
+			Where("food_id = ? AND associated_food_id = ?", pempek.ID, cuko.ID).Count(&linked).Error; err != nil {
+			return err
+		}
+		if linked == 0 {
+			if err := tx.Create(&food.AssociatedFood{
+				FoodID: pempek.ID, AssociatedFoodID: cuko.ID, Priority: 1, IsDefault: true,
+			}).Error; err != nil {
+				return err
+			}
+		}
+	} else if !errors.Is(err, gorm.ErrRecordNotFound) {
+		return err
+	}
+
 	return nil
 }

@@ -2160,6 +2160,44 @@
     ]
   },
   {
+    "kode": "ABK-16",
+    "kategori": "Aneka Bumbu dan Kondimen",
+    "nama_id": "Cuko Pempek",
+    "nama_en": "Pempek Vinegar Sauce",
+    "tipe_foto": "Series",
+    "keterangan": "Kuah cuko pendamping pempek, dipisah dari hidangan pempek (AP-32) dalam kelompok bumbu dan kondimen.",
+    "porsi": [
+      {
+        "label_ukuran": "F",
+        "nilai": 25.0,
+        "satuan": "g",
+        "urt": "cup cuko",
+        "per_unit": false
+      },
+      {
+        "label_ukuran": "G",
+        "nilai": 40.0,
+        "satuan": "g",
+        "urt": "cup cuko",
+        "per_unit": false
+      },
+      {
+        "label_ukuran": "H",
+        "nilai": 50.0,
+        "satuan": "g",
+        "urt": "cup cuko",
+        "per_unit": false
+      },
+      {
+        "label_ukuran": "I",
+        "nilai": 100.0,
+        "satuan": "g",
+        "urt": "cup cuko",
+        "per_unit": false
+      }
+    ]
+  },
+  {
     "kode": "AH-01",
     "kategori": "Aneka Alat Makan/Alat Ukur Rumah Tangga",
     "nama_id": "Aneka Piring",
@@ -4937,8 +4975,8 @@
     "kategori": "Aneka Jajanan Pasar, Kue, dan Roti",
     "nama_id": "Pempek",
     "nama_en": "Fish Cake",
-    "tipe_foto": "Guide",
-    "keterangan": null,
+    "tipe_foto": "Series",
+    "keterangan": "Pilihan porsi khusus jenis pempek (A-E); kuah cuko dipisah sebagai ABK-16 pada kelompok Bumbu dan Kondimen.",
     "porsi": [
       {
         "label_ukuran": "A",
@@ -4971,34 +5009,6 @@
       {
         "label_ukuran": "E",
         "nilai": 38.0,
-        "satuan": "g",
-        "urt": null,
-        "per_unit": false
-      },
-      {
-        "label_ukuran": "F",
-        "nilai": 25.0,
-        "satuan": "g",
-        "urt": null,
-        "per_unit": false
-      },
-      {
-        "label_ukuran": "G",
-        "nilai": 40.0,
-        "satuan": "g",
-        "urt": null,
-        "per_unit": false
-      },
-      {
-        "label_ukuran": "H",
-        "nilai": 50.0,
-        "satuan": "g",
-        "urt": null,
-        "per_unit": false
-      },
-      {
-        "label_ukuran": "I",
-        "nilai": 100.0,
         "satuan": "g",
         "urt": null,
         "per_unit": false
